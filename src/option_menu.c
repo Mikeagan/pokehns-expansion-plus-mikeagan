@@ -71,6 +71,7 @@ enum {
     ITEM_OVERWORLD_NO_ENCOUNTERS,
     ITEM_OVERWORLD_ENHANCED_DEXNAV,
     ITEM_OVERWORLD_CATCH,
+	ITEM_OVERWORLD_VISIBLE_ENCOUNTERS,
     ITEM_OVERWORLD_COUNT,
 };
 
@@ -237,8 +238,12 @@ static const u8 *const sChoices_OnOff[] = {
 
 static const u8 *const sChoices_Wild[] = {
     COMPOUND_STRING("ON"),
-	COMPOUND_STRING("VISIBLE"),
     COMPOUND_STRING("OFF"),
+};
+
+static const u8 *const sChoices_Visible[] = {
+    COMPOUND_STRING("HIDDEN"),
+	COMPOUND_STRING("VISIBLE"),
 };
 
 static const u8 *const sChoices_ShiftSet[] = {
@@ -372,8 +377,11 @@ static const u8 *const sDesc_Nicknames[] = {
 };
 static const u8 *const sDesc_NoEncounters[] = {
     COMPOUND_STRING("Wild {PKMN} appear as usual."),
-	COMPOUND_STRING("Wild {PKMN} appear visible."),
     COMPOUND_STRING("No wild {PKMN} at all: grass, caves,\nfishing, Rock Smash and Sweet Scent."),
+};
+static const u8 *const sDesc_Visible[] = {
+    COMPOUND_STRING("Wild {PKMN} hide and appear at random."),
+	COMPOUND_STRING("Wild {PKMN} are seen wondering around."),
 };
 // Indexed by choice, and the choices are ON then OFF, so the ON text comes
 // first. One option now covers what DEXNAV SHOW ALL and DEXNAV SOULGOLD used to
@@ -643,10 +651,9 @@ static const struct OptionMenuItem sTabItems_Overworld[] = {
     [ITEM_OVERWORLD_NO_ENCOUNTERS] = {
         .name         = COMPOUND_STRING("WILD BATTLES"),
         .descriptions = sDesc_NoEncounters,
-        .numChoices   = 3,
+        .numChoices   = 2,
 		// 0 = encounters happen, which is what an older save reads.
-		// 1 = encounters happen, but VISUAL
-		// 2 = a repel that never runs out.
+		// 1 = a repel that never runs out.
         // zero is what an older save reads back and has to mean "wild battles happen",
         // so the label for zero is the one that must come first.
         .choiceNames  = sChoices_Wild,
@@ -667,6 +674,14 @@ static const struct OptionMenuItem sTabItems_Overworld[] = {
         // ON first: the stored bit is noOverworldCatch, and zero - what an
         // older save reads after the SAVE_VERSION 15 step - is the ON side.
         .choiceNames  = sChoices_OnOff,
+    },
+	[ITEM_OVERWORLD_VISIBLE_ENCOUNTERS] = {
+        .name         = COMPOUND_STRING("VISIBLE POKEMON"),
+        .descriptions = sDesc_Visible,
+        .numChoices   = 2,
+		// 0 = encountered Pokemon are hidden.
+		// 1 = encountered Pokemon are Visual.
+        .choiceNames  = sChoices_Visible,
     },
 };
 
@@ -1410,6 +1425,7 @@ static void Task_Save(u8 taskId)
     cs->basicDexNav      = *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_ENHANCED_DEXNAV);
     // sChoices_OnOff again: ON stores 0, and the field reads "no catching".
     cs->noOverworldCatch = *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_CATCH);
+	gSaveBlock3Ptr->extraOptions.noVisualEncounters = *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_VISIBLE_ENCOUNTERS);
 
     cs->fastIntro          = *GetSelectionPtr(TAB_BATTLE, ITEM_BATTLE_FAST_INTRO);
     cs->fastBattle         = *GetSelectionPtr(TAB_BATTLE, ITEM_BATTLE_FAST_BATTLES);
@@ -1543,6 +1559,7 @@ void CB2_InitOptionMenu(void)
         *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_NO_ENCOUNTERS)   = cs->noWildEncounters;
         *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_ENHANCED_DEXNAV) = cs->basicDexNav;
         *GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_CATCH)           = cs->noOverworldCatch;
+		*GetSelectionPtr(TAB_OVERWORLD, ITEM_OVERWORLD_VISIBLE_ENCOUNTERS) = gSaveBlock3Ptr->extraOptions.noVisualEncounters;
         *GetSelectionPtr(TAB_GENERAL, ITEM_GENERAL_PARTY_MENU)  = cs->partyMenuStyle;
         *GetSelectionPtr(TAB_GENERAL, ITEM_GENERAL_FASTER_JOY)  = cs->evenFasterJoy;
         *GetSelectionPtr(TAB_GENERAL, ITEM_GENERAL_UNIT_TYPE)   = cs->unitSystem;

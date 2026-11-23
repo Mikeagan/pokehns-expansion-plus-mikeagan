@@ -154,6 +154,7 @@ void SetDefaultChallengeSettings(void)
     gSaveblock3.challengeSettings.basicDexNav = FALSE;
     // OVERWORLD CATCH is stored inverted and defaults to ON, like the DexNav.
     gSaveblock3.challengeSettings.noOverworldCatch = FALSE;
+	gSaveblock3.extraOptions.noVisualEncounters = FALSE;
 
     // Challenge menu — "RECOMMENDED" defaults
     gSaveblock3.challengeSettings.tx_Mode_Modern_Moves       = 1;

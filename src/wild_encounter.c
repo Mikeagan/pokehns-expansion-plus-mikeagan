@@ -90,16 +90,12 @@ void DisableWildEncounters(bool8 disabled)
 // above is the scripted, EWRAM-only switch and is untouched by this.
 bool32 AreWildEncountersDisabledByOption(void)
 {
-	if (gSaveblock3.challengeSettings.noWildEncounters == 2)
-			return TRUE;
-    return FALSE;
+	return gSaveblock3.challengeSettings.noWildEncounters;
 }
-//Determine if Wild Pokemon are Visual roaming
+// Determine if Wild Pokemon are Visual roaming (0 = HIDDEN, 1 = VISIBLE)
 bool32 AreWildEncountersVisibleByOption(void)
 {
-    if (gSaveblock3.challengeSettings.noWildEncounters == 1)
-			return TRUE;
-    return FALSE;
+    return gSaveblock3.extraOptions.noVisualEncounters == 1;
 }
 
 // Each fishing spot on Route 119 is given a number between 1 and NUM_FISHING_SPOTS inclusive.
@@ -806,8 +802,9 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
     enum TimeOfDay timeOfDay;
     struct Roamer *roamer;
 
+	//if (sWildEncountersDisabled == TRUE || AreWildEncountersDisabledByOption() || AreOverworldMonsEnabled())
     if (sWildEncountersDisabled == TRUE || AreWildEncountersDisabledByOption())
-        return FALSE;
+        return FALSE;   
 
     headerId = GetCurrentMapWildMonHeaderId();
     if (headerId == HEADER_NONE)
