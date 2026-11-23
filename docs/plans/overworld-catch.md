@@ -1,6 +1,6 @@
 # Piano: cattura nell'overworld (stile Leggende Pokémon: Arceus)
 
-**Stato (21/11): fasi 1-11 fatte; prossima: fase 12 (Opus 5.5).** Il diario completo delle fasi fatte (misure, prove, revisioni) è in [`docs/claude/overworld-catch-history.md`](../claude/overworld-catch-history.md): qui restano decisioni, formule, fasi e l'handoff.
+**Stato (14/11): piano scritto e ampliato (alfa, ricorda mosse a pagamento), nessuna fase iniziata.** Prossima: fase 1.
 
 Si appoggia agli OWE già in gioco: leggere prima
 [`.claude/rules/overworld_encounters.md`](../../.claude/rules/overworld_encounters.md)
@@ -40,7 +40,7 @@ Risposte dell'utente (14/11):
 | D18 | **Pannello** (Ball o Pokémon scelto, quantità o livello, modalità) **in basso a sinistra** (utente, 16/11; nei mock era a destra): compare **mentre L è tenuto e per ~2 s** dopo un cambio o un lancio, poi sparisce; si nasconde quando si apre un messaggio o un menu. Segue il tema scuro senza codice in più se usa la cornice della palette 14 e il testo della 15, come il banner degli strumenti (`dark_ui.md`): da verificare in emulatore, fase 5. |
 | D2 | **Probabilità**: formula normale della lotta a PS pieni, **×2 se il Pokémon non ha notato il giocatore**. Se la cattura fallisce il Pokémon si allerta: fugge o attacca secondo l'indole. |
 | D3 | **Densità**: tetti **4 / 2 / 2** (erba / acqua / grotta), **Safari 3**; ricambio a tetto pieno da 240 a **480 frame**. |
-| D4 | **Prezzi**: Poké/Great/Ultra restano 10/15/30. Net, Nest, Dive, Dusk, Timer, Repeat da 1000 e Luxury da **3000** (non 1000: `I_PRICE >= GEN_8`) a **100**; Heal da 300 a **50**. |
+| D4 | **Prezzi**: Poké/Great/Ultra restano 10/15/30. Net, Nest, Dive, Dusk, Timer, Repeat, Luxury da 1000 a **100**; Heal da 300 a **50**. |
 
 Scelte di progetto prese qui, **con un default**: l'utente può cambiarle prima
 della fase che le realizza.
@@ -48,12 +48,12 @@ della fase che le realizza.
 | # | Scelta | Default | Fase |
 | --- | --- | --- | --- |
 | P1 | Quale Ball parte | l'ultima lanciata (`gLastThrownBall`) se è in borsa, altrimenti la prima della tasca Ball; **L tenuto + ←/→** la cambia (D1) | 3, 5 |
-| P22 | Andature e rumore (fase 2) | AUTORUN acceso (default delle partite nuove dal 16/11; prima era spento: v. §5.2): direzione sola = **corsa**, sentita a 5 caselle in ogni direzione; B tenuto = **lenta** (`PlayerWalkSlow`, il passo del DexNav), non sentita: conta solo la vista; bici = 5. La **camminata normale** (sentita a 2) esiste solo con AUTORUN spento (P20) | 2 |
+| P22 | Andature e rumore (fase 2) | AUTORUN acceso (default): direzione sola = **corsa**, sentita a 5 caselle in ogni direzione; B tenuto = **lenta** (`PlayerWalkSlow`, il passo del DexNav), non sentita: conta solo la vista; bici = 5. La **camminata normale** (sentita a 2) esiste solo con AUTORUN spento (P20) | 2 |
 | P23 | Forma del cono (fase 2) | oggi è un rettangolo 4×3 uguale per tutti (`CanAwareOWESeePlayer`, `src/wild_encounter_ow.c:2021`). Diventa un cono: larghezza 1 casella a distanza 1, 3 a distanza 2-3, 5 da 4 in poi, fino alla `viewDistance` del comportamento; la vista si ferma contro le caselle che bloccano il passaggio fra il Pokémon e il giocatore | 2 |
 | P20 | AUTORUN spento | B tenuto resta la **corsa**, come oggi: senza corsa automatica il passo lento non c'è e la camminata normale si sente a 2 caselle | 2 |
 | P21 | BUTTON MODE `L=A` | L vale A (`src/main.c:300`): niente cambio di modalità né scorrimento; R lancia comunque la Ball o il Pokémon già scelto | 3 |
 | P2 | Gittata | 5 caselle in linea retta; si ferma al primo ostacolo o dislivello (D16: niente consumo) | 3 |
-| P3 | Nuzlocke / One Type / Species Clause | le stesse regole della lotta: dove la cattura sarebbe bloccata la Ball non parte (messaggio); una cattura riuscita segna la zona. **Un lancio fallito non la segna** (utente, 17/11): col lancio conta solo la prima cattura riuscita, diversamente dalla lotta, dove qualunque esito consuma l'incontro. Scelta voluta, non un buco | 3 |
+| P3 | Nuzlocke / One Type / Species Clause | le stesse regole della lotta: dove la cattura sarebbe bloccata la Ball non parte (messaggio); una cattura riuscita segna la zona | 3 |
 | P4 | Leggendari erranti e sciami | il lancio fallisce sempre e parte la lotta (i loro dati vivono fuori dall'oggetto) | 3 |
 | P5 | Zona Safari, Gara Pigliamosche, Azienda Lotta | lancio **spento** nella prima versione | 3 |
 | P6 | Esperienza alla cattura | nessuna (in lotta `B_EXP_CATCH` la dà: qui non c'è chi ha partecipato) | 3 |
@@ -68,7 +68,7 @@ Seconda parte, risposte dell'utente (14/11, dopo la prima stesura):
 | # | Decisione |
 | --- | --- |
 | D5 | **Mega fuori** dal gioco per ora: il limite di ROM non è un vincolo per questo piano. |
-| D6 | **DexNav resta** (utente, 18/11, fase 6): cerca una specie, catene, nascosti, abilità e mosse; il lancio non lo sostituisce. |
+| D6 | **DexNav resta**, per ora. Se toglierlo si decide dopo la fase 3. |
 | D7 | **Alfa troppo forte**: non catturabile (né in lotta né con il lancio), ma **si può battere e si può fuggire**. È tarato perché fuggire convenga. |
 | D8 | **Alfa all'inizio della lotta**: aumento delle statistiche come i totem. |
 | D9 | **Alfa catturato**: resta alfa per sempre (bit nel Pokémon salvato), **abilità nascosta garantita**, **una mossa speciale**, **segno nel riassunto**, **follower più grande**, missioni nel quest book. |
@@ -80,197 +80,238 @@ Seconda parte, risposte dell'utente (14/11, dopo la prima stesura):
 | D16 | **Consumo**: la Ball si consuma solo se colpisce un Pokémon; a vuoto (5 caselle e cade) o contro NPC/muro/cartello torna in borsa. Verso il follower non parte. |
 | D14 | **Banner di cattura**: il riquadro in alto degli strumenti ottenuti, con l'icona del Pokémon al posto dell'icona dello strumento, "You caught XXX♂!" e sotto "It was added to your party." o "It was sent to the PC.", con una **fanfara breve**. Prototipo approvato in emulatore il 14/11 (§3). |
 
-Terza parte, risposte dell'utente (18-20/11, dal documento
-[Riordino Impostazioni e Sfide](https://claude.ai/artifact/7mFewnXGQH3VQCdSL1afTK),
-che tiene la destinazione di ogni voce; le fasi lo rileggono, non lo copiano):
-
-| # | Decisione |
-| --- | --- |
-| D19 | **Menu riordinati**: Impostazioni in 4 schede (GENERALE, MAPPA, LOTTA, SUONO: la MAIN di oggi ha 20 voci su 20), Sfide in 5 (MODALITÀ con dentro FEATURES, RANDOMIZER, NUZLOCKE, DIFFICOLTÀ, SFIDE). EASY CATCH e LEVEL SCALING vanno in Sfide · DIFFICOLTÀ; CLOCK TYPE e ALT SHINY in Impostazioni · GENERALE; il resto voce per voce nel documento. Spostare una voce non tocca il salvataggio. |
-| D20 | **OVERWORLD CATCH** (Impostazioni · MAPPA, ON/OFF, default ON). Spenta: tetti 6/3/3 e ricambio a 240 frame, niente passo lento né udito e cono (B corre), R avvia la ricerca DexNav, L senza pannello; **i prezzi restano**. Gli alfa (fasi 12-14) esistono solo col lancio acceso. |
-| D21 | **ARCEUS FORMULAS** (Impostazioni · LOTTA, OFF/ON, default OFF): **una voce sola** per le statistiche di Leggende Arceus (ogni Pokémon, ricalcolate al cambio) e la sua formula di cattura **solo nell'overworld** (in lotta resta quella di oggi); viaggiano insieme (utente, 20/11). Con loro la **formula del danno** di Arceus, se no le prime lotte durano 3-4 volte di più. Livelli d'impegno **derivati** da IV ed EV (niente dati nuovi nel Pokémon); le sfide su IV/EV restano e agiscono tramite i livelli. Il 20/11: **un tasso di cattura unico, 135, per tutte le specie** (la differenza la fanno la Ball del tipo, il livello e il comportamento); **leggendari e misteriosi tengono il loro tasso del gioco**; i **roamer restano come oggi** (R avvia la lotta, dove provano a fuggire), **rango del giocatore = 8 medaglie di Johto + Campione di Johto (0-9)**, colpo alle spalle come in Arceus (colpito da dietro). Ball: Poké/Great/Ultra coi valori di Arceus, le altre col loro effetto × 0,75 (il ×4 per tipo delle Ball di Kurt prende il posto dei tassi per specie); stadi delle statistiche del gioco (§3, documento [Formule di Arceus: scelte](https://claude.ai/artifact/3AR9iBxCBwF5N6RMHweHot), chiuso). Il 21/11: stadi, abilità e strumenti agiscono sul **danno finale** (come AtkMod/DefMod di Arceus), Adattabilità 1,5. |
-| D22 | **Salvataggio**: 2 bit, con il passo `saveVersion < 15` che li azzera. **`unusedTrainerCatchBit` non è libero**: vale 1 nel `.sav` dell'utente (slot 0 e 1, letto il 20/11); nessun codice di oggi lo scrive. (Fase 8: quel `.sav` è a `saveVersion` 8, scritto da PLUS.2-5, e il bit a 1 è TRAINER CATCH acceso; il passo 9 non ci era mai passato.) Il secondo bit in coda a SaveBlock3 (20 byte liberi; `autoRun` ha 7 bit a zero nello stesso `.sav`, alternativa). OVERWORLD CATCH salvata invertita (0 = accesa). |
-
 Default della seconda parte, cambiabili prima della fase:
 
 | # | Scelta | Default | Fase |
 | --- | --- | --- | --- |
-| P9 | Quanti alfa | **1 su 20** Pokémon generati, **al massimo 2 per mappa** (D12); mai shiny e alfa insieme (lo shiny vince); niente alfa in Safari, Gara, Azienda Lotta, acqua (lo sprite da nuoto non scala). Conto: a tetto pieno nasce un Pokémon ogni 480 frame (8 s, D3), cioè 7,5 al minuto: con 1 su 20 un alfa ogni ~2,7 minuti d'erba, con 1 su 50 ogni ~6,7. La fase 12 lo misura in frame e lo ritocca | 12 |
-| P17 | Premi della missione (D13) | 1 alfa: 10 Ultra Ball; 5: **da scegliere** (l'Ability Patch si compra già a Violet, `src/shop.c:1000`: non è un premio); 10: Shiny Charm (funziona, `src/pokemon.c:3249`, e nelle mappe di HnS non si ottiene altrove); 30: Master Ball. Si ritirano da un NPC, come lo scienziato di TcloneR (chi e dove: fase 14) | 14 |
-| P10 | Livello | quello tirato dalla tabella (già scalato) **+ 10**, senza il tetto `B_WILD_SCALING_MAX_ABOVE_TABLE` | 12 |
-| P11 | "Troppo forte" | livello dell'alfa **sopra** `GetLevelScalingCap()` (il tetto delle medaglie anche con LEVEL CAP spento, `src/caps.c`) | 13 |
-| P12 | Comportamento | sempre aggressivo, vista più lunga, non sparisce finché sei sulla mappa (come gli shiny) | 12 |
-| P13 | Aumento in lotta | +1 a Attacco, Difesa, Att. Sp., Dif. Sp., Velocità, col messaggio dei totem | 13 |
-| P14 | Mossa speciale | una mossa uovo della specie a caso, altrimenti una mossa tutor, altrimenti nessuna; sostituisce l'ultima | 13 |
-| P15 | Lancio su un alfa troppo forte | la Ball rimbalza **e non si consuma**, con un messaggio; l'alfa ti nota | 13 |
+| P9 | Quanti alfa | **1 su 20** Pokémon generati, **al massimo 2 per mappa** (D12); mai shiny e alfa insieme (lo shiny vince); niente alfa in Safari, Gara, Azienda Lotta, acqua (lo sprite da nuoto non scala). Conto: a tetto pieno nasce un Pokémon ogni 480 frame (8 s, D3), cioè 7,5 al minuto: con 1 su 20 un alfa ogni ~2,7 minuti d'erba, con 1 su 50 ogni ~6,7. La fase 8 lo misura in frame e lo ritocca | 8 |
+| P17 | Premi della missione (D13) | 1 alfa: 10 Ultra Ball; 5: **da scegliere** (l'Ability Patch si compra già a Violet, `src/shop.c:1000`: non è un premio); 10: Shiny Charm (funziona, `src/pokemon.c:3249`, e nelle mappe di HnS non si ottiene altrove); 30: Master Ball. Si ritirano da un NPC, come lo scienziato di TcloneR (chi e dove: fase 10) | 10 |
+| P10 | Livello | quello tirato dalla tabella (già scalato) **+ 10**, senza il tetto `B_WILD_SCALING_MAX_ABOVE_TABLE` | 8 |
+| P11 | "Troppo forte" | livello dell'alfa **sopra** `GetLevelScalingCap()` (il tetto delle medaglie anche con LEVEL CAP spento, `src/caps.c`) | 9 |
+| P12 | Comportamento | sempre aggressivo, vista più lunga, non sparisce finché sei sulla mappa (come gli shiny) | 8 |
+| P13 | Aumento in lotta | +1 a Attacco, Difesa, Att. Sp., Dif. Sp., Velocità, col messaggio dei totem | 9 |
+| P14 | Mossa speciale | una mossa uovo della specie a caso, altrimenti una mossa tutor, altrimenti nessuna; sostituisce l'ultima | 9 |
+| P15 | Lancio su un alfa troppo forte | la Ball rimbalza **e non si consuma**, con un messaggio; l'alfa ti nota | 9 |
 | P18 | Dopo il banner | soprannome chiesto come in lotta (rispetta `skipNicknamePrompt` e il soprannome obbligatorio della Nuzlocke); **niente** pagina del Pokédex | 3 |
 | P19 | Fanfara | `MUS_HG_OBTAIN_EGG` (`FANFARE_HG_OBTAIN_EGG`, 131 frame, ~2 s, "hai ricevuto un Pokémon"); il banner si chiude con A o B solo a fanfara finita | 3 |
 | P16 | Ricorda mosse MT | restano **sempre** disponibili (D10 parla solo di uovo e tutor; in SG le MT sono spente) | 7 |
 
-## 3. Formule di Arceus (fonti e scelte)
+## 3. Fatti verificati (14/11, commit `d6520855`)
 
-Fonti: Bulbapedia, sezioni "Pokémon Legends: Arceus" di
-[Stat](https://bulbapedia.bulbagarden.net/wiki/Stat),
-[Catch rate](https://bulbapedia.bulbagarden.net/wiki/Catch_rate) e
-[Damage](https://bulbapedia.bulbagarden.net/wiki/Damage) (screenshot
-dell'utente del 20/11: da qui rispondono 403), controllate su
-[PKHeX](https://github.com/kwsch/PKHeX) (`PA8.cs`, `IGanbaru.cs`), che replica
-il codice del gioco. Implementazione e trappole: `.claude/rules/arceus.md`.
-Misure e dati scartati: `docs/claude/overworld-catch-history.md`.
+**Non c'è nulla di già scritto**: nessun lancio di Ball, nessun proiettile
+nell'overworld, nessun `#if IS_HNS` che lo spegne. Non è un port da Soulgold.
+Nemmeno fuori: nessun progetto GBA con sorgente pubblico ha il lancio in
+overworld (ricerca del 15/11 in
+[`docs/analysis/overworld-catch-research.md`](../analysis/overworld-catch-research.md));
+HnS-Legends lo ha ma è solo una patch BPS, da provare e non da riusare.
 
-**Statistiche**: PS = ⌊(L/100 + 1) × B + L⌋ + ELB; altra = ⌊⌊(L/50 + 1) ×
-B / 1,5⌋ × N⌋ + ELB; ELB = round((√B × m + L) / 2,5); m per impegno 0-10: 0,
-2, 3, 4, 7, 8, 9, 14, 15, 16, 25. Impegno = base dagli IV (≥ 20 → 1, ≥ 26 →
-2, 31 → 3) + `EV × 7 / 252`, massimo 10 (utente, 21/11). Controllo: base
-120, Lv 100, impegno 10 → PS 490, altra 390.
+Cosa c'è già e si riusa:
 
-**Cattura** (solo col lancio): a = (0,75 × tasso) + 30 × (rango + (3·PSmax −
-2·PS)/(3·PSmax) × stato × Ball × comportamento × alle spalle); rango =
-rango_giocatore − rango_Pokémon + 1, fra −5 e 0; rango_Pokémon = ⌊(L − 1)/10
-+ 1⌋, **+4 se alfa** (fase 13), max 10. P(cattura) = a/255; a < 0
-impossibile. Scelte del 20/11: tasso unico **135** (leggendari e misteriosi
-col loro), rango del giocatore = medaglie di Johto + Campione (0-9),
-comportamento 2 (non notato) o 1, colpo alle spalle ×1,75; Ball: Poké/Great/
-Ultra 0,75/1,5/2,25, le altre col loro effetto × 0,75, Master/Beast/Safari/
-Sport invariate. Roamer invariati (R avvia la lotta).
+- **Passo lento**: `PlayerWalkSlow()` e `gPlayerAvatar.creeping`
+  (`src/field_player_avatar.c:906-945`), oggi solo con `DN_FLAG_SEARCHING` e A
+  tenuto. Attenzione al blocco della corsa (`:947`): con AUTORUN acceso
+  (`autoRun == 0`) è vero anche senza B e fa `return`, quindi il passo lento
+  va provato **prima**, come già fa il ramo del DexNav.
+- **Tasti oggi**: `FieldGetPlayerInput` (`src/field_control_avatar.c:111`)
+  non legge L; `struct FieldInput` ha bit liberi (`input_field_1_1` ecc.). R
+  (`:259-287`, ramo `#if IS_HNS`) alterna Mach/Acro in bici e altrimenti avvia
+  la ricerca DexNav sulla specie registrata: il secondo uso va tolto (D1).
+  SELECT premuto = `UseRegisteredKeyItemOnField(FALSE)`, tenuto 60 frame =
+  `(TRUE)`, il secondo strumento registrato (`registeredItemHold`, SaveBlock3;
+  `src/item_menu.c:2451`). **B tenuto** oggi, con AUTORUN acceso (default,
+  `autoRun == 0`), fa camminare invece di correre; con AUTORUN spento fa
+  correre (`src/field_player_avatar.c:947-968`). Il passo lento del DexNav è
+  su A tenuto (`:933-945`) e va spostato su B (D1).
+- **Percezione attuale**: `CanAwareOWESeePlayer` (`src/wild_encounter_ow.c:2021`).
+  Due regole sole: corsa o bici entro `activeDistance` (5) = notato in ogni
+  direzione; altrimenti un rettangolo davanti al Pokémon, 4 caselle × 3
+  (`viewDistance`, `viewWidth`). `CanOWEReachPlayer` (`:2078`) controlla solo
+  il dislivello: gli ostacoli non contano. I sei comportamenti hanno **tutti
+  gli stessi numeri** (`src/data/pokemon/wild_encounter_ow_behavior.h`).
+  `struct BehaviorOWE` ha 6 bit di padding e campi da 4 bit (massimo 15).
+- **"Mi ha notato"** oggi è implicito nello stato della macchina di movimento
+  (`sprite->sTypeFuncId` ≥ 7, `SetSavedOWEMovementState`,
+  `src/event_object_movement.c:12366`): la fase 2 deve esporlo con una
+  funzione, perché serve al ×2 di D2.
+- **L'OWE non contiene un Pokémon**: l'oggetto tiene specie, shiny, sesso
+  (nel `graphicsId`), livello (`sOverworldEncounterLevel`) e categoria. Il
+  Pokémon vero nasce in `StartWildBattleWithOWE` (`:574-624`) con
+  `PickWildMonNature`, `CreateMonWithIVs`, `TryApplyPokeblockBonus`. La
+  cattura deve passare **dalla stessa costruzione** (funzione comune estratta,
+  non una copia).
+- **Formula di cattura**: `ComputeCaptureOdds`, `ComputeBallData`,
+  `ComputeBallShakeOdds` (`src/battle_script_commands.c:10923-11034`) sono
+  `static` e leggono `gBattleMons`, `gBattleTypeFlags`, `gLastUsedItem`. Va
+  separata la parte pura (specie, livello, PS, stato, Ball, livello del primo
+  Pokémon in squadra) e chiamata da tutti e due i lati. Dentro ci sono già:
+  EASY CATCH (`IsGuaranteedCatchEnabled`), malus medaglie, bonus livello
+  basso. `B_CRITICAL_CAPTURE` è `FALSE`.
+- **Dopo la cattura in lotta** succede: `GiveCapturedMonToPlayer`
+  (`src/pokemon.c:5422`), `HandleSetPokedexFlag`, soprannome
+  (`Cmd_trygivecaughtmonnick`, con `IsNuzlockeNicknamingActive` e
+  `skipNicknamePrompt`), `GAME_STAT_POKEMON_CAPTURES`, Ball scritta nel
+  Pokémon, effetti di Friend/Heal Ball. La fase 3 fa l'elenco completo
+  leggendo `Cmd_givecaughtmon` e `BattleScript_SuccessBallThrow`.
+- **Blocchi di sfida**: `SetNuzlockeChecks` (`src/nuzlocke.c:445`) legge
+  `gEnemyParty[0]` e imposta `NuzlockeIsCaptureBlocked`,
+  `NuzlockeIsSpeciesClauseActive`, `OneTypeChallengeCaptureBlocked`.
+- **Grafica della Ball nell'overworld già in ROM**: `gObjectEventPic_*Ball`
+  (`src/data/object_events/object_event_graphics.h:407-458`), una per tipo,
+  con palette `OBJ_EVENT_PAL_TAG_BALL_*` (`OW_FOLLOWERS_POKEBALLS`), e le
+  azioni `MOVEMENT_ACTION_ENTER_POKEBALL` / `EXIT_POKEBALL` dei follower.
+  **Nessun file grafico nuovo è necessario.**
+- **Densità**: `OWE_SPAWNS_MAX*` (`include/wild_encounter_ow.h:4-14`),
+  `OWE_SPAWN_TIME_REPLACEMENT` 240 (`src/wild_encounter_ow.c:57`).
+  `OWE_SPAWNS_MAX` dimensiona gli array degli slot e i `localId` 247-252.
+- **Prezzi**: `src/data/items.h`. Le Ball con Ghicocca hanno il prezzo
+  commentato (0): non si toccano.
+- Lo spawn si ferma con i controlli bloccati (`UpdateOverworldWildEncounter`,
+  `:440`). **Con la raffica (D15) i controlli restano liberi**, quindi questa
+  protezione non c'è più: spawn e cattura usano entrambi `gEnemyParty[0]`.
+  Dall'analisi non si intrecciano, perché ciascuno crea, usa e azzera il
+  Pokémon nello stesso frame; la fase 3 lo **prova** (spawn forzato nello
+  stesso frame di un impatto, ROM strumentata) invece di fidarsi.
 
-**Danno**: base = ((100 + A + 15 × L) × P / (D + 50)) / 5 con A e D
-**grezzi**, e il numeratore × finale/grezzo dell'Attacco × grezzo/finale
-della Difesa prima delle divisioni (stadi ±6 del gioco, abilità, strumenti,
-bonus medaglia: pesano come nella classica, come AtkMod/DefMod di Arceus;
-deciso il 21/11). Senza modificatori è la formula troncata a ogni passo.
-STAB 1,25 (Adattabilità 1,5, utente 21/11), doppia debolezza ×2,5, doppia
-resistenza ×0,4; brutto colpo, meteo, scottatura del gioco.
+**Banner di cattura (prototipo del 14/11, ROM usa-e-getta, non nel git)**:
 
-**Inizio gioco** (utente, 21/11): le pozioni curano come in Arceus (Pozione
-60, Superpozione 100, Iperpozione 150; Serebii e Bulbapedia), perché i PS
-sono più che raddoppiati; il danno dei Pokémon **selvatici** è ×0,6 / 0,75 /
-0,9 con 0 / 1 / 2 medaglie di Johto, pieno dalla terza (allenatori e
-giocatore mai).
+- Riquadro e icona riusano quelli della descrizione dell'oggetto ottenuto
+  (`ScriptShowItemDescription`, `src/overworld.c:3901`; `field.md`):
+  finestra (1,1) 28×3 tile, base 8, palette 15, cornice
+  `DrawStdFrameWithCustomTileAndPalette(.., 0x214, 14)`. Il Pokémon è
+  l'**icona della squadra** (`LoadMonIconPalette` + `CreateMonIcon` con
+  `SpriteCB_MonIcon`, animata) centrata a (26, 20) e `oam.priority` 0: lo
+  sprite di lotta 64×64 non entra in un riquadro alto 3 tile. Testo in
+  `FONT_SMALL` da x = 40 (a 28, come gli strumenti, l'icona copre le prime
+  lettere), riga 2 a y = 12.
+- **Il font piccolo non ha i simboli di sesso**: "♂" esce come un "8". Il
+  simbolo va stampato a parte in `FONT_NORMAL`, blu
+  (`TEXT_COLOR_BLUE`/`LIGHT_BLUE`) o rosso (`RED`/`LIGHT_RED`), alla x
+  misurata con `GetStringWidth`; esce 1-2 pixel più basso del testo, da
+  allineare. Senza sesso (Magnemite) niente simbolo.
+- Provati: Pikachu ♂ in squadra, Eevee ♀ al PC, Magnemite, Crabominable (12
+  lettere, ci sta con margine). Chiusura pulita: finestra e icona tolte,
+  palette liberata, mappa intatta.
+- Nel gioco vero il banner va mostrato **dopo** che il Pokémon è stato dato
+  al giocatore (serve sapere se è finito in squadra o al PC, e in che box).
+  Con la raffica (D15) i banner vanno in una coda (al massimo 3) e si
+  mostrano uno alla volta; il prototipo ne gestiva uno solo e bloccava i
+  comandi.
 
-## 4. Spazio
+Fatti per la seconda parte (alfa e ricorda mosse):
 
-ROM 95,13% dopo la fase 11 (errore CI al 99,5%); SaveBlock3 96 B su 116;
-VRAM sprite nel caso peggiore 622 tile e 10 palette su 1024 e 16 (fase 4).
+- **Bit nell'oggetto**: `struct ObjectEvent` ha `padding:2` accanto a `shiny`
+  (`include/global.fieldmap.h:289`): un bit diventa `alpha`. Gli altri campi
+  che gli OWE riusano sono pieni (`sOverworldEncounterLevel` usa il bit 7 per
+  il non-sparire, `src/wild_encounter_ow.c:41-47`). Gli oggetti finiscono in
+  SaveBlock1: la fase 8 controlla che un salvataggio vecchio legga 0 lì.
+- **Bit nel Pokémon salvato**: bit non usati da nessun file, verificato con
+  `grep`: `PokemonSubstruct0` `unused_02:6`, `unused_04:3`, `unused_0A:2`;
+  `PokemonSubstruct1` `unused_04:5`, `unused_06:3`; `BoxPokemon` `unused_13`,
+  `unused_1E` (`include/pokemon.h:130-170, 255-276`). Meglio uno delle
+  sottostrutture: sono cifrate e coperte dal checksum. `CreateMon` azzera
+  tutto, quindi un Pokémon vecchio legge 0 = non alfa. **Da controllare in
+  fase 9**: che expansion non abbia già preso quel bit nelle versioni dopo la
+  1.15.2 (un `/upstream-sync` futuro lo sovrascriverebbe) e che l'app
+  compagna di PokeDaisy non lo legga (`hasep_symbols.md`).
+- **Aumento da totem già nel motore**: `settotemboost`
+  (`asm/macros/event.inc:2252`, `ScriptSetTotemBoost` in
+  `src/battle_main.c:6577`) riempie `gQueuedStatBoosts`; in lotta lo applica
+  `BS_GetTotemBoost` col messaggio. Gli alfa partono da codice, non da script:
+  si scrive in `gQueuedStatBoosts` prima della lotta.
+- **Blocco della cattura in lotta**: `GetBallThrowableState`
+  (`src/item_use.c:1265`) ha già un elenco di motivi (Nuzlocke, One Type,
+  `FLAG_NO_WILD_CATCHING`): si aggiunge `BALL_THROW_UNABLE_ALPHA`.
+- **Missione a livelli: il modello c'è già**, TcloneR (`src/tcloner.c:26`,
+  `trainer_catch.md`): un contatore in una var (`VAR_TCLONER_COUNT`), un'altra
+  var per i premi ritirati (`VAR_TCLONER_REWARDS`), una tabella `sRewards` di
+  soglie e premi, lo stato `QUEST_STATE_REWARD` del quest book e una
+  sottomissione per premio (**le due liste vanno tenute allineate a mano**,
+  `quest_book.md`). Gli alfa servono due var: `vars.h` ne segna diverse come
+  `VAR_UNUSED_*`, ma `trainer_catch.md` avverte che alcune vecchie "libere"
+  **non sono dimostrabilmente a zero** nei salvataggi: la fase 10 le controlla
+  sul `.srm` dell'utente. Il contatore sale a ogni alfa catturato, in lotta e
+  col lancio (stessa funzione per i due lati, fase 9).
+- `setwildbossbattle` (`src/scrcmd.c:3383`) è una lotta di script con mosse
+  scelte, senza aumento di statistiche: non serve agli alfa.
+- **Sprite più grande**: il motore scala già sprite di oggetti con matrici
+  affini (`src/event_object_movement.c:1531`, riflessi). Le matrici affini
+  sono 32 e gli OWE in acqua ne usano una (`ST_OAM_AFFINE_ERASE`). Un oggetto
+  scalato oltre i suoi 32×32 viene tagliato se non è in doppia dimensione:
+  **prototipo prima di promettere**, in fase 8.
+- **Ricorda mosse oggi**: `P_ENABLE_MOVE_RELEARNERS` **TRUE**
+  (`include/config/summary_screen.h:13`) apre tutto; `P_FLAG_EGG_MOVES` e
+  `P_FLAG_TUTOR_MOVES` sono **0**. Il codice li legge già
+  (`src/move_relearner.c:1217, 1284`), e anche `data/scripts/move_relearner.inc`.
+  In Soulgold (verificato in passato, `relearner.md`): MT spente, uovo dietro
+  `FLAG_EGG_MOVES_UNLOCKED` (Egg Move Master, Blackthorn City House 3,
+  ¥88.888), tutor dietro `FLAG_TUTOR_MOVES_UNLOCKED` (Tutor Move Master,
+  Olivine City House 4, ¥44.444). **Qui** `BlackthornCity_House3_hns` ha già
+  il Cancella mosse e un ricorda mosse a Squama Cuore
+  (`BlackthornCity_MoveRelearnersHouse_EventScript_MoveRelearner`, riga 107),
+  mentre `OlivineCity_House4` non esiste (ci sono House1-3): dove mettere il
+  maestro dei tutor si decide in fase 7, guardando le mappe. Il sorgente di SG non è
+  in questa sessione: la fase 7 lo aggancia (`add_repo Marcogn/soulgold`).
+- **Polarità del ricorda mosse**: i flag nuovi valgono 0 nei salvataggi
+  vecchi, quindi chi aggiorna **perde** l'accesso libero a mosse uovo e tutor
+  finché non paga. È l'effetto voluto (D10), ma va scritto nel CHANGELOG.
+
+Trappole già note che qui mordono (dalla regola degli OWE):
+
+- VRAM: nel Safari restavano 10 tile su 1024; `OWE_SPRITE_TILE_HEADROOM` ne
+  riserva 32. Lo sprite della Ball e gli effetti devono starci, e **uno sprite
+  che non si crea non deve lasciare uno script in attesa**.
+- Mai `assertf` su stati raggiungibili (schermata blu).
+- Un OWE in acqua ha lo sprite vero nascosto e uno da nuoto sopra, più 2
+  palette: il risucchio nella Ball va provato a parte.
+- `gEnemyParty[0]` azzerato: guardare il Pokémon catturato in squadra (il
+  precedente è il Bad Egg di `trainer_catch.md`).
+
+## 4. Spazio misurato (build pulita di `d6520855`)
+
+| | Usato | Limite | Libero |
+| --- | --- | --- | --- |
+| ROM | 31 902 628 B (95,08%) | 32 MB, errore CI al 99,5% | 1 651 804 B. Le mega sono fuori per ora (D5); se tornassero (`megas.md`, 1 574 944 B) la ROM andrebbe al 99,77%, già oltre il limite senza questa feature |
+| SaveBlock3 | 96 B | 116 | 20 B |
+| VRAM sprite | — | 1024 tile | da misurare in fase 4 nel caso peggiore (rotta con 4 OWE + follower) |
+
+Costo previsto della prima parte: **solo codice** (stima 8-15 kB, da
+rimisurare a ogni fase), **zero byte di salvataggio** (`gLastThrownBall` è già
+in EWRAM, nessuna opzione nuova), nessuna grafica nuova.
+Seconda parte: **due flag** nuovi per il ricorda mosse (`save.md`: liberi
+`FLAG_*` e engine flag da `+14`), **un bit** in ogni Pokémon salvato (bit già
+riservato, struct invariata), un bit nell'oggetto; grafica forse un'icona del
+segno alfa per il riassunto. Nessun campo nuovo in SaveBlock3.
 
 ## 5. Fasi
 
-Una fase per sessione (`/next-phase overworld-catch`).
+Una fase per sessione (`/next-phase overworld-catch`). Modelli scelti fra
+Fable, Opus e Sonnet come chiesto dall'utente: Fable solo dove un errore
+costa di più del suo prezzo.
 
 | # | Fase | Modello | Cancello per passare oltre |
 | --- | --- | --- | --- |
-| 1 | Densità e prezzi (D3, D4) | Sonnet 5.5 | fatto (§5.1) |
-| 2 | Passo lento e percezione | Opus 5.5 | fatto (§5.2) |
-| 3 | Nucleo della cattura e banner | Fable 5.2 | fatto (§5.3) |
-| 4 | Animazione del lancio | Fable 5.2 | fatto su Opus (§5.4) |
-| 5 | Pannello e documentazione | Sonnet 5.5 | fatto (§5.5) |
-| 6 | Revisione della prima parte | Opus 5.5 | fatto (§5.6) |
-| 7 | Ricorda mosse a pagamento (D10) | Sonnet 5.5 | fatto (§5.7) |
-| 8 | Menu e salvataggio 15 (D19, D22) | Opus 5.5 | fatto (§5.8) |
-| 9 | Interruttore OVERWORLD CATCH e Ball nei Mart (D20) | Opus 5.5 | fatto (§5.9) |
-| 10 | ARCEUS FORMULAS: statistiche e cattura (D21) | Opus 5.5 | fatto (§5.10) |
-| 11 | ARCEUS FORMULAS: danno e bilanciamento (D21) | Opus 5.5 | fatto (§5.11) |
-| 12 | **Alfa sulla mappa**: bit `alpha` nell'oggetto, tiro P9, livello P10, comportamento P12, **prototipo dello sprite più grande** (se non regge: un'aura o un'icona sopra la testa, e lo si scrive) | **Opus 5.5** | build verde; con il debug che forza l'alfa: compare uno per mappa, ti insegue, non sparisce; sprite guardato su erba, in grotta, accanto ad altri OWE; tile e matrici affini misurate; un salvataggio vecchio carica senza alfa fantasma. `.srm` non necessario |
-| 13 | **Alfa in lotta e catturato**: aumento P13, blocco della cattura in lotta e col lancio (D7, P11, P15), bit nel Pokémon salvato con `MON_DATA_IS_ALPHA`, abilità nascosta e mossa P14 alla nascita | **Opus 5.5** | build verde; un alfa sopra il tetto respinge la Ball in lotta e nell'overworld (Ball non consumata), si batte e si fugge; uno sotto il tetto si cattura e **in squadra, dopo salvataggio e ricarica e passaggio nel PC, è ancora alfa** con abilità e mossa giuste; un Pokémon del salvataggio vecchio legge non-alfa e il checksum regge. **Serve il `.srm`** |
-| 14 | **Alfa visibile e missione**: segno nel riassunto (tutti e due i temi), follower più grande se la fase 12 l'ha reso possibile, **missione a livelli 1/5/10/30** sul modello di TcloneR (contatore, premi P17, NPC che li consegna, sottomissioni nel quest book, `/add-quest`) | **Sonnet 5.5** | screenshot del riassunto chiaro e scuro con indici contati sui `.4bpp`; follower guardato; con il contatore portato a 0, 1, 5, 10, 30 via debug: stato e "NEW" giusti nel libro, ogni premio ritirato una sola volta; le due var nuove a zero nel `.srm` dell'utente prima della modifica. **Serve il `.srm`** |
-| 15 | **Revisione finale e documentazione**: `/code-review` medio sul diff delle fasi 7-14, CHANGELOG (con l'avviso del ricorda mosse), regole, report SG (la fase 7 è un port), ROM consegnata | **Opus 5.5** | build e CI verdi, punti aperti chiusi o motivati. **Serve il `.srm`** |
+| 1 | **Densità e prezzi** (D3, D4): `OWE_SPAWNS_MAX_LAND/WATER/CAVE/SAFARI`, `OWE_SPAWN_TIME_REPLACEMENT`, prezzi in `items.h`. `OWE_SPAWNS_MAX` resta 6 (dimensiona slot e `localId`) | **Sonnet 5.5** | build verde; in emulatore il conteggio degli OWE su una rotta d'erba non supera 4 in 60 s di gioco (misurato in frame) e 2 in grotta; screenshot di un negozio con i prezzi nuovi. `.srm` non necessario |
+| 2 | **Passo lento e percezione**: B tenuto = passo lento con AUTORUN acceso, anche nella ricerca DexNav (al posto di A tenuto), P20 con AUTORUN spento; rumore per andatura (corsa/bici 5, camminata 2, passo lento 0: solo vista); cono di vista con numeri diversi per comportamento; ostacoli che coprono la vista; giocatore nell'erba alta non visto oltre 1 casella; funzione pubblica `IsOWEAwareOfPlayer()` | **Opus 5.5** | build verde; prove in emulatore con posizioni lette via GDB: da dietro a passo lento si arriva adiacenti senza essere notati, camminando si viene notati a 2, correndo a 5, di fronte alla distanza di vista, dietro un ostacolo mai. A premuto davanti a un NPC o un cartello interagisce ancora; nella ricerca DexNav il passo lento con B non fa scappare il bersaglio; con AUTORUN spento B fa ancora correre. `.srm` non necessario |
+| 3 | **Nucleo della cattura**, senza animazione (Ball istantanea, messaggio): comandi di D1 (R lancia, L premuto cambia modalità, L tenuto + ←/→ scorre senza muovere il giocatore, scorciatoia DexNav su R tolta, Mach/Acro su R in bici invariato), **lancio del Pokémon** (D17), bersaglio sulla linea (P2), consumo solo a bersaglio colpito (D16), **esito all'impatto e coda per la raffica** (D15: fino a 3 lanci pendenti, intervallo minimo, banner e soprannomi in coda), Pokémon costruito dalla funzione comune con la lotta, formula condivisa con ×2 se non allertato (D2), tutto ciò che la lotta fa dopo una cattura, blocchi P3-P8, reazione al fallimento; **banner di cattura con fanfara** (D14, P18, P19, dal prototipo del §3) | **Fable 5.2** | build verde; `ComputeCaptureOdds` in lotta dà gli stessi numeri di prima su 3 casi (ROM strumentata). In emulatore: ogni tasto di D1 provato a piedi, in bici, con AUTORUN spento e con `L=A`; un Pokémon lanciato scende in campo per primo e la squadra torna nell'ordine di prima; banner guardato per squadra, PC, maschio, femmina, senza sesso e nome lungo; cattura con Master Ball, **guardando il Pokémon in squadra** (specie, livello, shiny, Ball giusti, non Bad Egg), Ball scalata, Pokédex segnato; **raffica di 3** con 2 presi e 1 fuggito, con 3 presi a squadra da 5 (uno in squadra, due al PC), con la seconda Ball su una zona Nuzlocke appena usata (rimbalza, non consumata); lancio a vuoto e contro un NPC (non consumata); spawn forzato nello stesso frame di un impatto; un lancio fallito allerta il Pokémon; zona Nuzlocke già usata, box pieni e Safari rifiutano il lancio; un OWE in acqua o catturato o escluso con il motivo scritto. **Serve il `.srm` dell'utente** (squadra e borsa vere, impostazioni di sfida) |
+| 4 | **Animazione**: posa di lancio (derivata dai frame che il giocatore ha già, guardando l'immagine), Ball in volo ad arco con lo sprite del suo tipo, risucchio, caduta, 0-3 scosse da `ComputeBallShakeOdds` (decise all'impatto, D15), cattura o uscita con "!"; **fino a 3 Ball animate insieme**, e una lotta che parte mentre altre Ball tremano le chiude prima della transizione | **Fable 5.2** | build verde; tile e palette libere misurate nel caso peggiore **con 3 Ball di tipi diversi in aria** (se non ci stanno, il limite scende e si scrive), nessuno script in attesa se uno sprite non si crea (provato forzando il fallimento); sequenza di screenshot guardati per cattura, fuga dopo 1 e dopo 3 scosse, nelle 4 direzioni, di giorno e in grotta. `.srm` utile, non necessario |
+| 5 | **Rifinitura e documentazione**: pannello di D18 (Ball o Pokémon, quantità o livello, modalità) dai mock del 16/11, rifatto con font e finestre del gioco, suoni, messaggi; `CHANGELOG.md`, `README.md`, regola `.claude/rules/overworld_catch.md` (con `paths:`), indice in CLAUDE.md §7, `docs/SOULGOLD_PORT_REPORT.md` (feature nuova, non un port) | **Sonnet 5.5** | build verde; pannello guardato con 1, 2 e 0 tipi di Ball in borsa e con 1 e 6 Pokémon, in tutti e due i temi; sparisce dopo ~2 s; testi riletti contro il codice; `docs_validate` verde |
+| 6 | **Revisione della prima parte**: `/code-review` medio sul diff delle fasi 1-5, ogni punto aperto provato in emulatore, bilanciamento (quante Ball per una cattura a inizio gioco e a metà), ROM consegnata zippata. Qui si decide anche se togliere il DexNav (D6) | **Opus 5.5** | build e CI verdi, percentuale di ROM annotata, punti aperti chiusi o motivati. **Serve il `.srm` dell'utente** |
+| 7 | **Ricorda mosse a pagamento** (D10), port da Soulgold: `P_ENABLE_MOVE_RELEARNERS` FALSE, `P_TM_MOVES_RELEARNER` resta TRUE (P16), due flag, due maestri con il loro prezzo (dove: dalle mappe, v. §3), testo nel riassunto quando la voce è chiusa | **Sonnet 5.5** | build verde; nel riassunto le mosse uovo/tutor non compaiono prima e compaiono dopo aver pagato (screenshot); le MT sì in tutti e due i casi; un salvataggio vecchio parte chiuso. **Serve il `.srm`** (Pokémon con mosse uovo vere) |
+| 8 | **Alfa sulla mappa**: bit `alpha` nell'oggetto, tiro P9, livello P10, comportamento P12, **prototipo dello sprite più grande** (se non regge: un'aura o un'icona sopra la testa, e lo si scrive) | **Opus 5.5** | build verde; con il debug che forza l'alfa: compare uno per mappa, ti insegue, non sparisce; sprite guardato su erba, in grotta, accanto ad altri OWE; tile e matrici affini misurate; un salvataggio vecchio carica senza alfa fantasma. `.srm` non necessario |
+| 9 | **Alfa in lotta e catturato**: aumento P13, blocco della cattura in lotta e col lancio (D7, P11, P15), bit nel Pokémon salvato con `MON_DATA_IS_ALPHA`, abilità nascosta e mossa P14 alla nascita | **Opus 5.5** | build verde; un alfa sopra il tetto respinge la Ball in lotta e nell'overworld (Ball non consumata), si batte e si fugge; uno sotto il tetto si cattura e **in squadra, dopo salvataggio e ricarica e passaggio nel PC, è ancora alfa** con abilità e mossa giuste; un Pokémon del salvataggio vecchio legge non-alfa e il checksum regge. **Serve il `.srm`** |
+| 10 | **Alfa visibile e missione**: segno nel riassunto (tutti e due i temi), follower più grande se la fase 8 l'ha reso possibile, **missione a livelli 1/5/10/30** sul modello di TcloneR (contatore, premi P17, NPC che li consegna, sottomissioni nel quest book, `/add-quest`) | **Sonnet 5.5** | screenshot del riassunto chiaro e scuro con indici contati sui `.4bpp`; follower guardato; con il contatore portato a 0, 1, 5, 10, 30 via debug: stato e "NEW" giusti nel libro, ogni premio ritirato una sola volta; le due var nuove a zero nel `.srm` dell'utente prima della modifica. **Serve il `.srm`** |
+| 11 | **Revisione finale e documentazione**: `/code-review` medio sul diff delle fasi 7-10, CHANGELOG (con l'avviso del ricorda mosse), regole, report SG (la fase 7 è un port), ROM consegnata | **Opus 5.5** | build e CI verdi, punti aperti chiusi o motivati. **Serve il `.srm`** |
 
-### 5.1 Fase 1, com'è stata fatta (16/11)
-
-- Tetti 4/2/2, Safari 3, ricambio 480 frame, prezzi delle Ball. Misurato in
-  frame su Route 29.
-
-### 5.2 Fase 2, com'è stata fatta (16/11)
-
-- Passo lento su B (anche nella ricerca DexNav), udito per andatura, cono di
-  vista con ostacoli ed erba alta, `IsOWEAwareOfPlayer()`.
-
-### 5.3 Fase 3, com'è stata fatta (17/11)
-
-- Lancio con R/L (D1), Pokémon lanciato (D17), esito all'impatto e raffica
-  (D15), formula condivisa con la lotta, blocchi P3-P8, banner con fanfara.
-
-### 5.4 Fase 4, com'è stata fatta (17/11)
-
-- Animazione: posa, arco, risucchio, scosse, fino a 3 Ball insieme.
-
-### 5.5 Fase 5, com'è stata fatta (17/11)
-
-- Pannello in basso a sinistra (solo testo), regola `overworld_catch.md`,
-  CHANGELOG, README.
-
-### 5.6 Fase 6, com'è stata fatta (18/11)
-
-- `/code-review` delle fasi 1-5: 7 correzioni. DexNav resta (D6).
-
-### 5.7 Fase 7, com'è stata fatta (20/11)
-
-- Ricorda mosse uovo/tutor a pagamento: Egg Move Master a Blackthorn,
-  Tutor Move Master a Olivine (House3, confermato dall'utente il 21/11).
-
-### 5.8 Fase 8, com'è stata fatta (20/11)
-
-- Opzioni in 4 schede, Sfide in 5, OVERWORLD CATCH e ARCEUS FORMULAS,
-  `SAVE_VERSION` 15 provato col `.sav` dell'utente.
-
-### 5.9 Fase 9, com'è stata fatta (20/11)
-
-- OVERWORLD CATCH spenta = gioco di prima salvo i prezzi; Ball speciali nei
-  Mart per medaglie.
-
-### 5.10 Fase 10, com'è stata fatta (21/11)
-
-- Statistiche di Arceus (36 su 36 uguali al riferimento PKHeX), squadra e PC
-  ricalcolati al cambio, cattura di Arceus col lancio.
-
-### 5.11 Fase 11, com'è stata fatta (21/11)
-
-- **Danno di Arceus** con stadi, abilità e strumenti applicati al danno
-  finale (§3): così +2 stadi raddoppiano il danno come nella classica (prima
-  davano +15%). Adattabilità 1,5. Verificato in mGBA con una ROM
-  strumentata contro un riferimento scritto da Bulbapedia: doppia
-  resistenza, doppia debolezza, neutro, Att. Sp. +2, Dif. Sp. +2, bonus
-  medaglia, opzione spenta; allenatore scalato con BST EQUALIZER e sfide
-  IV/EV fino alla fine della lotta. ROM 95,13%.
-- **Colpi per KO** (IV 15, EV 0, natura neutra, danno minimo-massimo; nessun
-  modificatore):
-
-| Fase | Attaccante → difensore | Mossa | Classica: PS, danno, colpi | Arceus: PS, danno, colpi |
-| --- | --- | --- | --- | --- |
-| inizio | Cyndaquil Lv 6 → Pidgey Lv 4 | Ember 40 STAB | 17, 7-10, **2-3** | 47, 25-30, **2** |
-| inizio | Pidgey Lv 4 → Cyndaquil Lv 6 | Tackle 40 | 21, 2-3, **7-11** | 49, 15-18, **3-4** |
-| inizio | Chikorita Lv 8 → Rattata Lv 6 | Tackle 40 | 20, 5-7, **3-4** | 39, 22-26, **2** |
-| inizio | Rattata Lv 6 → Chikorita Lv 8 | Tackle 40 STAB | 26, 4-6, **5-7** | 59, 19-22, **3-4** |
-| inizio | Totodile Lv 10 → Pidgeotto Lv 9 | Water Gun 40 STAB | 31, 7-9, **4-5** | 81, 25-30, **3-4** |
-| inizio | Pidgeotto Lv 9 → Totodile Lv 10 | Gust 40 STAB | 31, 6-7, **5-6** | 69, 25-30, **3** |
-| metà | Quilava Lv 22 → Miltank Lv 20 | Flame Wheel 60 STAB | 71, 12-15, **5-6** | 142, 40-47, **4** |
-| metà | Miltank Lv 20 → Quilava Lv 22 | Stomp 65 STAB | 60, 21-25, **3** | 101, 56-67, **2** |
-| metà | Croconaw Lv 28 → Haunter Lv 27 | Bite 60 ×2 | 65, 44-54, **2** | 95, 114-136, **1** |
-| metà | Bayleef Lv 30 → Graveler Lv 28 | Razor Leaf 55 STAB ×4 | 73, 52-64, **2** | 109, 100-117, **1-2** |
-| metà | Skarmory Lv 36 → Typhlosion Lv 38 | Steel Wing 70 STAB ×0,5 | 112, 15-18, **7-8** | 160, 35-41, **4-5** |
-
-  Le lotte si accorciano dalle due parti; all'inizio pesano soprattutto i
-  colpi subiti (la Difesa conta poco, `D + 50`, il livello molto, `15 × L`).
-- **Inizio gioco** (§3, utente 21/11): pozioni di Arceus e selvatici ridotti
-  fino alla terza medaglia. Con la riduzione Pidgey → Cyndaquil va da 3-4 a
-  5-6 colpi, Rattata → Chikorita da 3-4 a 5-6; una Pozione su Cyndaquil Lv 6
-  (49 PS) lo cura di nuovo tutto (prima 20). Verificato in mGBA:
-  descrizioni 60/100/150 in borsa, Pozione +60 fuori e dentro la lotta (+20 a
-  opzione spenta), colpo selvatico con 0 medaglie ×0,6 (Fury Attack 11 → 7 →
-  6), allenatore con 0 medaglie e giocatore ×1.
-
-**Handoff per la fase 12 (Opus 5.5)**
-- La fase 12 non tocca le formule. Con l'opzione accesa un alfa (+10
-  livelli, P10) picchia forte (`15 × L` nel danno): da ricordare per P13
-  nella fase 13.
-- Banco di prova del danno: struct in EWRAM scritta da
-  `DoMoveDamageCalcVars` quando `ctx->randomFactor` (potenza, A e D grezzi e
-  finali, base, tiro, danno); il client RAM e il riferimento Python vanno
-  riscritti a ogni container (`docs/claude/emulator.md`).
-- Confermato dall'utente (21/11): nella ricerca DexNav B resta il passo lento
-  anche a cattura spenta; il Mart di Cherrygrove vende le Ball solo dopo il
-  rifornimento della storia; Tutor Move Master in House3 di Olivine. Nessuna
-  domanda aperta fuori dagli alfa: punto di release 2.0.6.PLUS.12.
+Perché questi modelli: le fasi 1 e 5 sono costanti, dati e testo con un
+cancello che prende gli errori. La 2 tocca un invariante nascosto (la macchina
+a stati del movimento). La 4 è passata a Fable con la raffica (D15): tre
+animazioni concorrenti, la VRAM condivisa con icone ed effetti e una lotta che
+può partire nel mezzo. La 3
+apre il codice di lotta, crea un Pokémon fuori dalla lotta e incrocia Nuzlocke
+e salvataggio: è l'unico punto in cui un errore silenzioso arriva nel
+salvataggio dell'utente. Nella seconda parte la 9 tocca il Pokémon salvato, ma
+con un bit già riservato e un cancello che salva, ricarica e passa dal PC:
+basta Opus. La 7 è un port con sorgente chiaro, la 10 grafica e contenuto.
 
 ## 6. Scartato, e perché
 
@@ -283,10 +324,12 @@ Una fase per sessione (`/next-phase overworld-catch`).
   si possono già portare al massimo e gli EV togliere, e un colore diverso si
   confonderebbe con lo shiny.
 - **Alfa grande in lotta e nei menu**: gli sprite di lotta sono 64×64 fissi;
-  solo la mappa può scalare (fase 12).
+  solo la mappa può scalare (fase 8).
 - **Mira libera o a parabola regolabile**: il motore si muove a caselle; una
   linea retta nella direzione dello sguardo è leggibile e costa poco.
 - **Lancio nel Safari e alla Gara** (P5): hanno Ball contate e regole proprie
   (`gNumSafariBalls`, punteggio della Gara). Si possono aggiungere dopo.
+- **Un'opzione per spegnere la feature**: non c'è posto nel salvataggio senza
+  allargare una struct, e chi non la vuole non preme R.
 - **Tetto `OWE_SPAWNS_MAX` a 4**: sposterebbe i `localId` degli OWE; bastano
   i tetti per zona.

@@ -442,42 +442,28 @@ u8 NuzlockeIsCaptureBlockedBySpeciesClause(u16 species)
     return FALSE;
 }
 
-// Hasep: the rules themselves, without the globals and without gEnemyParty,
-// so a Ball thrown in the overworld (overworld_catch.c) asks the same
-// question the battle does. SetNuzlockeChecks is this plus the globals.
-void GetCaptureChallengeChecks(u16 species, bool32 isShiny, bool32 isFateful, struct CaptureChallengeChecks *checks)
+void SetNuzlockeChecks(void)
 {
-    checks->oneTypeBlocked = !DoesSpeciesPassOneTypeChallenge(species);
+    OneTypeChallengeCaptureBlocked = !DoesSpeciesPassOneTypeChallenge(
+        GetMonData(&gEnemyParty[0], MON_DATA_SPECIES));
 
     if (IsNuzlockeActive() && !IsNuzlockeCaptureSuspended())
     {
-        checks->speciesClause = NuzlockeIsCaptureBlockedBySpeciesClause(species);
+        NuzlockeIsSpeciesClauseActive = NuzlockeIsCaptureBlockedBySpeciesClause(
+            GetMonData(&gEnemyParty[0], MON_DATA_SPECIES));
 
-        checks->zoneBlocked = NuzlockeFlagGet(NuzlockeGetCurrentRegionMapSectionId());
+        NuzlockeIsCaptureBlocked = NuzlockeFlagGet(NuzlockeGetCurrentRegionMapSectionId());
 
-        if ((isShiny && gSaveBlock3Ptr->challengeSettings.tx_Nuzlocke_ShinyClause)
-            || isFateful)
+        if ((IsMonShiny(&gEnemyParty[0]) && gSaveBlock3Ptr->challengeSettings.tx_Nuzlocke_ShinyClause)
+            || (GetMonData(&gEnemyParty[0], MON_DATA_MODERN_FATEFUL_ENCOUNTER, NULL)))
         {
-            checks->zoneBlocked = FALSE;
-            checks->speciesClause = FALSE;
+            NuzlockeIsCaptureBlocked = FALSE;
+            NuzlockeIsSpeciesClauseActive = FALSE;
         }
     }
     else
     {
-        checks->zoneBlocked = FALSE;
-        checks->speciesClause = FALSE;
+        NuzlockeIsCaptureBlocked = FALSE;
+        NuzlockeIsSpeciesClauseActive = FALSE;
     }
-}
-
-void SetNuzlockeChecks(void)
-{
-    struct CaptureChallengeChecks checks;
-
-    GetCaptureChallengeChecks(GetMonData(&gEnemyParty[0], MON_DATA_SPECIES),
-                              IsMonShiny(&gEnemyParty[0]),
-                              GetMonData(&gEnemyParty[0], MON_DATA_MODERN_FATEFUL_ENCOUNTER, NULL),
-                              &checks);
-    OneTypeChallengeCaptureBlocked = checks.oneTypeBlocked;
-    NuzlockeIsCaptureBlocked = checks.zoneBlocked;
-    NuzlockeIsSpeciesClauseActive = checks.speciesClause;
 }

@@ -9,9 +9,9 @@ Common_EventScript_MoveRelearner::
 Common_EventScript_MoveRelearnerDynMultiChoice::
 	dynmultipush MoveRelearner_Text_LevelUpMoves, 0
 .if P_ENABLE_MOVE_RELEARNERS == TRUE
-	call_if_set P_FLAG_EGG_MOVES, MoveRelearner_EventScript_PushEggMoves
+	dynmultipush MoveRelearner_Text_EggMoves, 1
 	dynmultipush MoveRelearner_Text_TMMoves, 2
-	call_if_set P_FLAG_TUTOR_MOVES, MoveRelearner_EventScript_PushTutorMoves
+	dynmultipush MoveRelearner_Text_TutormoveMoves, 3
 .else
 	call_if_set P_FLAG_EGG_MOVES, MoveRelearner_EventScript_PushEggMoves
 	istmrelearneractive MoveRelearner_EventScript_PushTMMoves

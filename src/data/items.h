@@ -281,7 +281,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_HEAL_BALL] =
     {
         .name = ITEM_NAME("HEAL BALL"),
-        .price = 50, // HnS: special Balls are cheap, the overworld catch throws many (was 300)
+        .price = 300,
         .description = COMPOUND_STRING(
             "A remedial Ball\n"
             "that restores\n"
@@ -298,7 +298,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_NET_BALL] =
     {
         .name = ITEM_NAME("NET BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "A Ball that works\n"
             "well on Water- and\n"
@@ -315,7 +315,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_NEST_BALL] =
     {
         .name = ITEM_NAME("NEST BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "A Ball that works\n"
             "better on weaker\n"
@@ -332,7 +332,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_DIVE_BALL] =
     {
         .name = ITEM_NAME("DIVE BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "A Ball that works\n"
             "better on Pokémon\n"
@@ -349,7 +349,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_DUSK_BALL] =
     {
         .name = ITEM_NAME("DUSK BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Works well if\n"
             "used in a\n"
@@ -366,7 +366,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_TIMER_BALL] =
     {
         .name = ITEM_NAME("TIMER BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "A Ball that gains\n"
             "power in battles\n"
@@ -400,7 +400,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_REPEAT_BALL] =
     {
         .name = ITEM_NAME("REPEAT BALL"),
-        .price = 100, // HnS: special Balls are cheap, the overworld catch throws many (was 1000)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "A Ball that works\n"
             "better on Pokémon\n"
@@ -417,7 +417,7 @@ const struct ItemInfo gItemsInfo[] =
     [ITEM_LUXURY_BALL] =
     {
         .name = ITEM_NAME("LUXURY BALL"),
-        .price = 100, // HnS: was (I_PRICE >= GEN_8) ? 3000 : 1000
+        .price = (I_PRICE >= GEN_8) ? 3000 : 1000,
         .description = COMPOUND_STRING(
             "A cozy Ball that\n"
             "makes Pokémon\n"
@@ -435,7 +435,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("LEVEL BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for NORMAL,\n"
             "FLYING, ICE, and\n"
@@ -453,7 +453,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("LURE BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for WATER,\n"
             "DRAGON, and fished\n"
@@ -471,7 +471,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("MOON BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for DARK,\n"
             "GHOST, POISON, and\n"
@@ -489,7 +489,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("FRIEND BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for BUG,\n"
             "GRASS, and making\n"
@@ -507,7 +507,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("LOVE BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for PSYCHIC,\n"
             "FAIRY, and the\n"
@@ -525,7 +525,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("FAST BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for fast, FIRE,\n"
             "ELECTRIC, and\n"
@@ -543,7 +543,7 @@ const struct ItemInfo gItemsInfo[] =
     {
         .name = ITEM_NAME("HEAVY BALL"),
         //.price = (I_PRICE >= GEN_7) ? 0 : 300,
-        .price = 500, // HnS: sold in every Mart from two badges, was 1000 (overworld catch plan, phase 9)
+        .price = 1000,
         .description = COMPOUND_STRING(
             "Good for ROCK,\n"
             "GROUND, STEEL, and\n"

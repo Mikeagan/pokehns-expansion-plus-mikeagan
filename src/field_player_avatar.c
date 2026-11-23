@@ -1,5 +1,4 @@
 #include "global.h"
-#include "option_menu.h"
 #include "main.h"
 #include "bike.h"
 #include "challenge_menu.h"
@@ -865,9 +864,6 @@ static void PlayerNotOnBikeMoving(enum Direction direction, u16 heldKeys)
     {
         if (collision == COLLISION_LEDGE_JUMP)
         {
-            // A jump is not a slow walk: without this, a creeping flag left
-            // from the step before made the jump silent to wild Pokémon.
-            gPlayerAvatar.creeping = FALSE;
             PlayerJumpLedge(direction);
             return;
         }
@@ -911,9 +907,7 @@ static void PlayerNotOnBikeMoving(enum Direction direction, u16 heldKeys)
     gPlayerAvatar.creeping = FALSE;
     if (gPlayerAvatar.flags & PLAYER_AVATAR_FLAG_SURFING)
     {
-        // Surf speeds are unchanged (B still picks the other surf speed),
-        // except during a DexNav search, where B held creeps as on land.
-        if (FlagGet(DN_FLAG_SEARCHING) && (heldKeys & B_BUTTON))
+        if (FlagGet(DN_FLAG_SEARCHING) && (heldKeys & A_BUTTON))
         {
             gPlayerAvatar.creeping = TRUE;
             PlayerWalkSlow(direction);
@@ -935,23 +929,15 @@ static void PlayerNotOnBikeMoving(enum Direction direction, u16 heldKeys)
         return;
     }
 
-    // The slow walk has to be tested before the running block below, not in
-    // its else-if: that block returns unconditionally, and with AUTORUN on
-    // (autoRun == 0) its guard is true whether or not B is held.
-    // Overworld catch plan D1: with AUTORUN on, B held is the slow walk
-    // everywhere (it used to be a normal walk). During a DexNav search B held
-    // is the creep whatever AUTORUN says (it used to be A held), since running
-    // there scares the target anyway. With AUTORUN off and no search B is the
-    // run, as before, so there is no slow walk (plan P20). Wild Pokémon on the
-    // map do not hear a slow walk (CanAwareOWESeePlayer).
-    // With OVERWORLD CATCH off (plan D20) there is no slow walk outside a
-    // search: B held with AUTORUN on is the normal walk again, as before the
-    // plan. The search keeps B for the creep (A held never worked there with
-    // AUTORUN on, see above).
+    // Creeping for the DexNav has to be tested before the running block below,
+    // not in its else-if. That block returns unconditionally, and with AUTORUN
+    // on (autoRun == 0) its guard is true whether or not B is held, so the
+    // else-if was unreachable: holding A did nothing and every DexNav target
+    // fled the moment the player came within CREEPING_PROXIMITY. The surfing
+    // branch above already tests it first; this matches it.
     if (!(gPlayerAvatar.flags & PLAYER_AVATAR_FLAG_UNDERWATER)
-     && (heldKeys & B_BUTTON)
-     && ((gSaveBlock3Ptr->challengeSettings.autoRun == 0 && IsOverworldCatchEnabled())
-      || FlagGet(DN_FLAG_SEARCHING)))
+     && FlagGet(DN_FLAG_SEARCHING)
+     && (heldKeys & A_BUTTON))
     {
         gPlayerAvatar.creeping = TRUE;
         PlayerWalkSlow(direction);
@@ -959,20 +945,34 @@ static void PlayerNotOnBikeMoving(enum Direction direction, u16 heldKeys)
     }
 
     if (!(gPlayerAvatar.flags & PLAYER_AVATAR_FLAG_UNDERWATER)
-     // AUTORUN on: run unless B is held (B held only gets here with
-     // OVERWORLD CATCH off, where it walks). AUTORUN off: B held runs.
-     && (gSaveBlock3Ptr->challengeSettings.autoRun == 0 ? !(heldKeys & B_BUTTON) : (heldKeys & B_BUTTON))
+     && (gSaveBlock3Ptr->challengeSettings.autoRun == 0 || (heldKeys & B_BUTTON))
      && FlagGet(FLAG_SYS_B_DASH)
      && IsRunningDisallowed(gObjectEvents[gPlayerAvatar.objectEventId].currentMetatileBehavior) == 0
      && !FollowerNPCComingThroughDoor()
      && (I_ORAS_DOWSING_FLAG == 0 || (I_ORAS_DOWSING_FLAG != 0 && !FlagGet(I_ORAS_DOWSING_FLAG))))
     {
-        if (ObjectMovingOnRockStairs(&gObjectEvents[gPlayerAvatar.objectEventId], direction))
-            PlayerRunSlow(direction);
+        if (heldKeys & B_BUTTON && gSaveBlock3Ptr->challengeSettings.autoRun == 0)
+        {
+            if (ObjectMovingOnRockStairs(&gObjectEvents[gPlayerAvatar.objectEventId], direction))
+                PlayerWalkSlow(direction);
+            else
+                PlayerWalkNormal(direction);
+        }
         else
-            PlayerRun(direction);
+        {
+            if (ObjectMovingOnRockStairs(&gObjectEvents[gPlayerAvatar.objectEventId], direction))
+                PlayerRunSlow(direction);
+            else
+                PlayerRun(direction);
 
-        gPlayerAvatar.flags |= PLAYER_AVATAR_FLAG_DASH;
+            gPlayerAvatar.flags |= PLAYER_AVATAR_FLAG_DASH;
+        }
+        return;
+    }
+    else if (FlagGet(DN_FLAG_SEARCHING) && (heldKeys & A_BUTTON))
+    {
+        gPlayerAvatar.creeping = TRUE;
+        PlayerWalkSlow(direction);
     }
     else
     {
