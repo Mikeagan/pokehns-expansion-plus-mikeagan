@@ -1,5 +1,7 @@
 #include "global.h"
 #include "wild_encounter_ow.h"
+#include "overworld_catch.h"
+#include "option_menu.h"
 #include "battle_setup.h"
 #include "battle_main.h"
 #include "battle_pike.h"
@@ -37,6 +39,17 @@
 #include "data/pokemon/wild_encounter_ow_behavior.h"
 #include "data/pokemon/owe_temperaments.h"
 
+// Hasep: a cap above OWE_SPAWNS_MAX would let GetNextOWESpawnSlot return
+// OWE_SPAWNS_MAX with every slot full, a localId outside the OWE range.
+STATIC_ASSERT(OWE_SPAWNS_MAX_LAND <= OWE_SPAWNS_MAX, OWESpawnCapLandFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_WATER <= OWE_SPAWNS_MAX, OWESpawnCapWaterFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_CAVE <= OWE_SPAWNS_MAX, OWESpawnCapCaveFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_SAFARI <= OWE_SPAWNS_MAX, OWESpawnCapSafariFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_LAND_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapLandNoCatchFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_WATER_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapWaterNoCatchFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_CAVE_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapCaveNoCatchFits);
+STATIC_ASSERT(OWE_SPAWNS_MAX_SAFARI_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapSafariNoCatchFits);
+
 
 #define sOverworldEncounterLevel        trainerRange_berryTreeId
 #define sOverworldEncounterAge          playerCopyableMovement
@@ -54,7 +67,8 @@
 #define OWE_SPAWN_WIDTH_RADIUS          (OWE_SPAWN_WIDTH_TOTAL - 1) / 2     // Distance from center to left/right edge (not including center).
 #define OWE_SPAWN_HEIGHT_RADIUS         (OWE_SPAWN_HEIGHT_TOTAL - 1) / 2    // Distance from center to top/bottom edge (not including center).
 
-#define OWE_SPAWN_TIME_REPLACEMENT      240 // The number of frames before an existing spawn will be replaced with a new one (requires WE_OWE_SPAWN_REPLACEMENT).
+#define OWE_SPAWN_TIME_REPLACEMENT_NO_CATCH 240 // Hasep: the time before the catch plan, while OVERWORLD CATCH is off (plan D20).
+#define OWE_SPAWN_TIME_REPLACEMENT      480 // The number of frames before an existing spawn will be replaced with a new one (requires WE_OWE_SPAWN_REPLACEMENT). Hasep: 480, was 240 (catch plan D3: with the caps lowered, a full area churns half as often).
 #define OWE_SPAWN_TIME_LURE             0
 #define OWE_SPAWN_TIME_MINIMUM          30  // The minimum value the spawn wait time can be reset to. Prevents spawn attempts every frame.
 #define OWE_SPAWN_TIME_PER_ACTIVE       30  // The number of frames that will be added to the countdown per currently active spawn.
@@ -62,7 +76,8 @@
 #define OWE_DEFAULT_CHASE_RANGE         5
 #define OWE_RESTORED_MOVEMENT_FUNC_ID   10
 
-#define OWE_NO_ENCOUNTER_SET            0xFF
+// Hasep: 0xFFFF, was 0xFF. The countdown is a u16 now: 480 frames (OWE_SPAWN_TIME_REPLACEMENT) does not fit a u8 and a u8 could only hold 254 next to this marker.
+#define OWE_NO_ENCOUNTER_SET            0xFFFF
 #define OWE_INVALID_SPAWN_SLOT          0xFF
 
 enum __attribute__((packed)) CategoryOWE
@@ -131,9 +146,12 @@ static inline bool32 HasSavedOWEMovementState(const struct ObjectEvent *owe)
     return owe->sOverworldEncounterCategory & OWE_SAVED_MOVEMENT_STATE_FLAG;
 }
 
+static void ClearOWEForcedNotice(const struct ObjectEvent *owe);
+
 void SetSavedOWEMovementState(struct ObjectEvent *owe)
 {
     owe->sOverworldEncounterCategory |= OWE_SAVED_MOVEMENT_STATE_FLAG;
+    ClearOWEForcedNotice(owe); // it has noticed now
 }
 
 void ClearSavedOWEMovementState(struct ObjectEvent *owe)
@@ -176,6 +194,8 @@ static bool32 CheckCanLoadOWE_Palette(u32 speciesId, bool32 isFemale, bool32 isS
 static bool32 CheckCanLoadOWE_Tiles(u32 speciesId, bool32 isFemale, bool32 isShiny, s32 x, s32 y);
 static void SortOWEAges(void);
 static bool32 ShouldDespawnGeneratedForNewOWE(struct ObjectEvent *owe);
+static bool32 TryRemoveOWEAboveCap(void);
+static bool32 IsAnyOWEFromOtherArea(void);
 static void SetNewOWESpawnCountdown(void);
 static void DoOWESpawnAnim(struct ObjectEvent *owe);
 static void DoOWEDespawnAnim(struct ObjectEvent *owe);
@@ -192,7 +212,7 @@ static enum Direction CheckOWEPathToPlayerFromCollision(struct ObjectEvent *owe,
 static void Task_OWEApproachForBattle(u8 taskId);
 static bool32 CheckValidOWESpecies(u32 speciesId);
 
-static EWRAM_DATA u8 sOWESpawnCountdown = 0;
+static EWRAM_DATA u16 sOWESpawnCountdown = 0;
 
 struct AgeSort
 {
@@ -283,6 +303,18 @@ const struct BehaviorOWE *OWE_GetBehaviorInfo(const struct ObjectEvent *owe)
 // caves, as the user asked. The Safari Zone has its own, lower land cap.
 static u32 GetOWESpawnCap(void)
 {
+    // OVERWORLD CATCH off (plan D20): the caps from before the plan. Turned
+    // on with the map open, TryRemoveOWEAboveCap drops the extra ones.
+    if (!IsOverworldCatchEnabled())
+    {
+        if (ShouldSpawnWaterOWE())
+            return OWE_SPAWNS_MAX_WATER_NO_CATCH;
+        if (gMapHeader.mapType == MAP_TYPE_UNDERGROUND || gMapHeader.mapType == MAP_TYPE_INDOOR)
+            return OWE_SPAWNS_MAX_CAVE_NO_CATCH;
+        if (GetSafariZoneFlag())
+            return OWE_SPAWNS_MAX_SAFARI_NO_CATCH;
+        return OWE_SPAWNS_MAX_LAND_NO_CATCH;
+    }
     if (ShouldSpawnWaterOWE())
         return OWE_SPAWNS_MAX_WATER;
     if (gMapHeader.mapType == MAP_TYPE_UNDERGROUND || gMapHeader.mapType == MAP_TYPE_INDOOR)
@@ -383,7 +415,9 @@ static void SpriteCB_OWESwim(struct Sprite *sprite)
         sprite->sSwimVelocity = -sprite->sSwimVelocity;
     sprite->oam.priority = oweSprite->oam.priority;
     sprite->subpriority = oweSprite->subpriority;
-    sprite->invisible = owe->offScreen;
+    // Hasep: also hidden while the Pokémon is inside a thrown Ball
+    // (overworld_catch.c).
+    sprite->invisible = owe->offScreen || owe->invisible;
 }
 
 static void UpdateOWESwimSprites(void)
@@ -474,6 +508,14 @@ void UpdateOverworldWildEncounter(void)
     struct ObjectEvent* player = &gObjectEvents[gPlayerAvatar.objectEventId];
     // Don't spawn if player is mid step.
     if (player->currentCoords.x != player->previousCoords.x || player->currentCoords.y != player->previousCoords.y)
+        return;
+
+    // Hasep: more OWEs than this area's cap (a save made with the old caps,
+    // or land Pokémon around a player who starts surfing, where the cap is
+    // lower): the one-for-one replacement below would keep the excess for
+    // as long as the player stays on the map, so drop the oldest instead.
+    // Shiny ones are kept, as everywhere else.
+    if (TryRemoveOWEAboveCap())
         return;
 
     // Check for a valid tile.
@@ -574,6 +616,96 @@ static enum TypeOWE GetOverworldWildEncounterType(struct ObjectEvent *owe)
     return OWE_MANUAL;
 }
 
+u32 GetOWELevel(const struct ObjectEvent *owe)
+{
+    u32 level = owe->sOverworldEncounterLevel & ~OWE_NO_DESPAWN_FLAG;
+
+    // Not an assertf: a blue screen for a level the object lost would be
+    // worse than a level 1 Pokémon.
+    if (level < MIN_LEVEL || level > MAX_LEVEL)
+        level = MIN_LEVEL;
+    return level;
+}
+
+// Hasep: the Pokémon an OWE stands for. The object only holds species, sex,
+// shininess and level; the rest is rolled here, once, both when the player
+// walks into it (StartWildBattleWithOWE) and when a thrown Ball catches it
+// (overworld_catch.c), so the two can never drift apart.
+// PickWildMonNature and TryApplyPokeblockBonus, as CreateWildMon does for
+// step encounters, so Synchronize and a Safari Pokéblock feeder (nature,
+// perfect IVs, Hidden Ability) still apply.
+void CreateMonFromOWE(struct Pokemon *mon, const struct ObjectEvent *owe)
+{
+    u32 speciesId = OW_SPECIES(owe);
+    bool32 shiny = OW_SHINY(owe) ? TRUE : FALSE;
+    u32 gender = OW_FEMALE(owe) ? MON_FEMALE : MON_MALE;
+    u32 personality = GetMonPersonality(speciesId, gender, PickWildMonNature(speciesId), RANDOM_UNOWN_LETTER);
+
+    CreateMonWithIVs(mon, speciesId, GetOWELevel(owe), personality, OTID_STRUCT_PLAYER_ID, USE_RANDOM_IVS);
+    TryApplyPokeblockBonus(mon, speciesId);
+    GiveMonInitialMoveset(mon);
+    SetMonData(mon, MON_DATA_IS_SHINY, &shiny);
+}
+
+// Roamers and mass outbreaks keep their Pokémon outside the object (the
+// roamer's HP and status, the outbreak's moves): a battle builds them, a
+// thrown Ball cannot.
+bool32 IsOWEBattleOnly(const struct ObjectEvent *owe)
+{
+    enum CategoryOWE category = GetOWECategory(owe);
+
+    return category < ROAMER_COUNT || category == OWE_CATEGORY_MASS_OUTBREAK;
+}
+
+// A Ball that failed: the Pokémon notices the player on its next idle frame
+// (CanAwareOWESeePlayer) and then flees, chases... as its behaviour says.
+// Generated OWEs only (the mask is indexed by spawn slot); the wanderers
+// never notice anything and are left alone.
+static EWRAM_DATA u8 sOWEForcedNoticeMask = 0;
+
+void ForceOWEToNoticePlayer(struct ObjectEvent *owe)
+{
+    // Not one that already has: its bit would only be cleared by the next
+    // notice, so it would notice again the moment it calmed down.
+    if (IsOverworldWildEncounter(owe, OWE_GENERATED)
+     && owe->movementType != MOVEMENT_TYPE_WANDER_AROUND_OWE
+     && !HasSavedOWEMovementState(owe))
+        sOWEForcedNoticeMask |= 1 << GetSpawnSlotByOWELocalId(owe->localId);
+}
+
+static void ClearOWEForcedNotice(const struct ObjectEvent *owe)
+{
+    if (IS_LOCALID_GENERATED_OWE(owe->localId))
+        sOWEForcedNoticeMask &= ~(1 << GetSpawnSlotByOWELocalId(owe->localId));
+}
+
+// A Pokémon inside a thrown Ball (overworld_catch.c) must not be replaced
+// by a new spawn or dropped above the cap while it shakes: a replacement of
+// the same species reuses the slot and the localId, and would be taken for
+// it. The no-despawn flag (the shinies' one) keeps it; returns whether the
+// Pokémon had the flag already, for ReleaseOWEFromThrowHold.
+bool32 HoldOWEForThrow(struct ObjectEvent *owe)
+{
+    bool32 hadFlag = HasOWENoDespawnFlag(owe) ? TRUE : FALSE;
+
+    owe->sOverworldEncounterLevel |= OWE_NO_DESPAWN_FLAG;
+    return hadFlag;
+}
+
+void ReleaseOWEFromThrowHold(struct ObjectEvent *owe, bool32 hadFlag)
+{
+    if (!hadFlag)
+        owe->sOverworldEncounterLevel &= ~OWE_NO_DESPAWN_FLAG;
+}
+
+// A caught Pokémon leaves the map like one that started a battle: the object
+// goes and the spawn countdown restarts.
+void RemoveCaughtOWE(struct ObjectEvent *owe)
+{
+    RemoveObjectEvent(owe);
+    SetNewOWESpawnCountdown();
+}
+
 void StartWildBattleWithOWE(struct ScriptContext *ctx)
 {
     u32 localId = VarGet(ScriptReadHalfword(ctx));
@@ -595,26 +727,10 @@ void StartWildBattleWithOWE(struct ScriptContext *ctx)
         return;
 
     u32 speciesId = OW_SPECIES(owe);
-    bool32 shiny = OW_SHINY(owe) ? TRUE : FALSE;
-    u32 gender = OW_FEMALE(owe) ? MON_FEMALE : MON_MALE;
-    u32 level = owe->sOverworldEncounterLevel & ~OWE_NO_DESPAWN_FLAG;
-    u32 personality;
-
-    assertf(level >= MIN_LEVEL && level <= MAX_LEVEL, "overworld wild encounter does not have valid level.\nlocalId: %d", localId)
-    {
-        level = MIN_LEVEL;
-    }
 
     ZeroEnemyPartyMons();
-    // Hasep: PickWildMonNature and TryApplyPokeblockBonus, as CreateWildMon
-    // does for step encounters, so Synchronize and a Safari Pokéblock feeder
-    // (nature, perfect IVs, Hidden Ability) still apply.
-    personality = GetMonPersonality(speciesId, gender, PickWildMonNature(speciesId), RANDOM_UNOWN_LETTER);
-    CreateMonWithIVs(&gEnemyParty[0], speciesId, level, personality, OTID_STRUCT_PLAYER_ID, USE_RANDOM_IVS);
-    TryApplyPokeblockBonus(&gEnemyParty[0], speciesId);
-    GiveMonInitialMoveset(&gEnemyParty[0]);
-    SetMonData(&gEnemyParty[0], MON_DATA_IS_SHINY, &shiny);
-    
+    CreateMonFromOWE(&gEnemyParty[0], owe);
+
     if (StartWildBattleWithOWE_CheckBattleFrontier(headerId))
         return;
     
@@ -1252,6 +1368,10 @@ void TryTriggerOverworldWildEncounter(struct ObjectEvent *obstacle, struct Objec
         return;
 
     struct ObjectEvent *wildMon = playerFollowerIsColliderOWE ? obstacle : collider;
+    // Hasep: a Pokémon inside a thrown Ball is not there to fight until it
+    // breaks out (overworld_catch.c); bumping into the Ball does nothing.
+    if (OverworldCatch_IsOWEInBall(wildMon))
+        return;
     enum CategoryOWE category = GetOWECategory(wildMon);
     if (category < ROAMER_COUNT
      && !IsRoamerAt(category, gSaveBlock1Ptr->location.mapGroup, gSaveBlock1Ptr->location.mapNum))
@@ -1649,6 +1769,7 @@ void OnOverworldWildEncounterSpawn(struct ObjectEvent *owe)
     if (type == OWE_GENERATED)
         SortOWEAges();
 
+    ClearOWEForcedNotice(owe); // a new Pokémon in a reused slot
     DoOWESpawnAnim(owe);
 }
 
@@ -1799,6 +1920,46 @@ u32 RemoveOldestGeneratedOWE(void)
     return objectEventId;
 }
 
+static bool32 TryRemoveOWEAboveCap(void)
+{
+    if (GetNumberOfActiveOWEs(OWE_GENERATED) <= GetOWESpawnCap())
+        return FALSE;
+
+    // OWE_INVALID_SPAWN_SLOT (only shiny ones left) must not reach
+    // GetOWEBySpawnSlot: 252 - 0xFF wraps to localId 253, the follower.
+    u32 oldestSlot = GetOldestActiveOWESlot(FALSE);
+    if (oldestSlot == OWE_INVALID_SPAWN_SLOT)
+        return FALSE;
+    struct ObjectEvent *oldest = GetOWEBySpawnSlot(oldestSlot);
+    if (oldest == NULL)
+        return FALSE;
+
+    RemoveObjectEvent(oldest);
+    sOWESpawnCountdown = OWE_SPAWN_TIME_MINIMUM;
+    return TRUE;
+}
+
+// Hasep: TRUE if a generated OWE stands in water while the player is on land,
+// or the other way round. It came from before the player started or stopped
+// surfing, and the area's own Pokémon should replace it soon, not after the
+// full OWE_SPAWN_TIME_REPLACEMENT.
+static bool32 IsAnyOWEFromOtherArea(void)
+{
+    bool32 playerInWater = ShouldSpawnWaterOWE() ? TRUE : FALSE;
+
+    for (u32 i = 0; i < OBJECT_EVENTS_COUNT; i++)
+    {
+        struct ObjectEvent *owe = &gObjectEvents[i];
+        // A shiny one is never replaced: counting it would churn the others
+        // every OWE_SPAWN_TIME_MINIMUM frames for as long as it stays.
+        if (!IsOverworldWildEncounter(owe, OWE_GENERATED) || HasOWENoDespawnFlag(owe))
+            continue;
+        if ((MetatileBehavior_IsSurfableWaterOrUnderwater(owe->currentMetatileBehavior) ? TRUE : FALSE) != playerInWater)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static bool32 ShouldDespawnGeneratedForNewOWE(struct ObjectEvent *owe)
 {
     if (!IsOverworldWildEncounter(owe, OWE_GENERATED))
@@ -1812,7 +1973,9 @@ static void SetNewOWESpawnCountdown(void)
     u32 numActive = GetNumberOfActiveOWEs(OWE_GENERATED);
 
     if (WE_OWE_SPAWN_REPLACEMENT && numActive >= GetOWESpawnCap())
-        sOWESpawnCountdown = OWE_SPAWN_TIME_REPLACEMENT;
+        sOWESpawnCountdown = IsAnyOWEFromOtherArea() ? OWE_SPAWN_TIME_MINIMUM
+                           : IsOverworldCatchEnabled() ? OWE_SPAWN_TIME_REPLACEMENT
+                           : OWE_SPAWN_TIME_REPLACEMENT_NO_CATCH;
     else if (LURE_STEP_COUNT && numActive < GetOWESpawnCap())
         sOWESpawnCountdown = OWE_SPAWN_TIME_LURE;
     else
@@ -2021,79 +2184,22 @@ static bool32 CheckRestrictedOWEMovementMap(struct ObjectEvent *owe, s32 xNew, s
         return AreCoordsInsidePlayerMap(xNew, yNew);
 }
 
-bool32 CanAwareOWESeePlayer(struct ObjectEvent *owe)
-{
-    if (owe->movementType == MOVEMENT_TYPE_WANDER_AROUND_OWE)
-        return FALSE;
+// Hasep, overworld catch plan phase 2 (P22, P23). A Pokémon notices the
+// player in two ways:
+// - hearing, in every direction: running or cycling within its active
+//   distance, a normal walk (AUTORUN off, or no Running Shoes) within
+//   OWE_HEARING_WALK, a slow walk (B held, gPlayerAvatar.creeping) never.
+//   Sound is not stopped by obstacles.
+// - sight, in a cone in front of it: 1 tile wide at distance 1, 3 at 2-3,
+//   5 from 4 on, never wider than viewWidth, up to viewDistance. A tile that
+//   blocks movement, or an object that is not a wild Pokémon or a follower,
+//   between the two stops it, and a player standing in tall grass is only
+//   seen from the next tile.
+#define OWE_HEARING_WALK    2
 
-    if (gPlayerAvatar.runningState == MOVING
-     && TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_DASH | PLAYER_AVATAR_FLAG_BIKE)
-     && IsPlayerInsideOWEActiveDistance(owe))
-        return TRUE;
-
-    struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
-    u32 viewDistance = OWE_GetViewDistance(owe);
-    u32 viewWidth = OWE_GetViewWidth(owe);
-    s32 halfWidth = (viewWidth - 1) / 2;
-    enum Direction direction = owe->facingDirection;
-
-    switch (direction)
-    {
-    case DIR_NORTH:
-        if (!(player->currentCoords.y <= owe->currentCoords.y
-         && owe->currentCoords.y - player->currentCoords.y <= viewDistance
-         && player->currentCoords.x >= owe->currentCoords.x - halfWidth
-         && player->currentCoords.x <= owe->currentCoords.x + halfWidth))
-            return FALSE;
-        break;
-
-    case DIR_SOUTH:
-        if (!(player->currentCoords.y >= owe->currentCoords.y
-         && player->currentCoords.y - owe->currentCoords.y <= viewDistance
-         && player->currentCoords.x >= owe->currentCoords.x - halfWidth
-         && player->currentCoords.x <= owe->currentCoords.x + halfWidth))
-            return FALSE;
-        break;
-
-    case DIR_EAST:
-        if (!(player->currentCoords.x >= owe->currentCoords.x
-         && player->currentCoords.x - owe->currentCoords.x <= viewDistance
-         && player->currentCoords.y >= owe->currentCoords.y - halfWidth
-         && player->currentCoords.y <= owe->currentCoords.y + halfWidth))
-            return FALSE;
-        break;
-
-    case DIR_WEST:
-        if (!(player->currentCoords.x <= owe->currentCoords.x
-         && owe->currentCoords.x - player->currentCoords.x <= viewDistance
-         && player->currentCoords.y >= owe->currentCoords.y - halfWidth
-         && player->currentCoords.y <= owe->currentCoords.y + halfWidth))
-            return FALSE;
-        break;
-
-    default:
-        return FALSE;
-    }
-
-    return CanOWEReachPlayer(owe);
-}
-
-static bool32 CanOWEReachPlayer(struct ObjectEvent *owe)
-{
-    // In future, checks similar to trainer_see.c can be included.
-    struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
-    return !IsElevationMismatchAt(owe->currentElevation, player->currentCoords.x, player->currentCoords.y);
-}
-
-bool32 IsPlayerInsideOWEActiveDistance(struct ObjectEvent *owe)
+static bool32 IsPlayerWithinOWEDistance(struct ObjectEvent *owe, u32 distance)
 {
     struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
-    u32 distance = OWE_DEFAULT_CHASE_RANGE;
-    u32 speciesId = OW_SPECIES(owe);
-
-    if (speciesId != SPECIES_NONE)
-        distance = OWE_GetViewActiveDistance(owe);
-
     s32 absX = abs(player->currentCoords.x - owe->currentCoords.x);
     s32 absY = abs(player->currentCoords.y - owe->currentCoords.y);
 
@@ -2105,6 +2211,228 @@ bool32 IsPlayerInsideOWEActiveDistance(struct ObjectEvent *owe)
         return FALSE;
 
     return TRUE;
+}
+
+static u32 GetPlayerNoiseDistance(struct ObjectEvent *owe)
+{
+    if (gPlayerAvatar.runningState != MOVING)
+        return 0;
+    if (TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_DASH | PLAYER_AVATAR_FLAG_BIKE))
+        return OWE_GetViewActiveDistance(owe);
+    if (gPlayerAvatar.creeping)
+        return 0;
+    return OWE_HEARING_WALK;
+}
+
+static bool32 IsPlayerInOWEViewCone(struct ObjectEvent *owe, struct ObjectEvent *player)
+{
+    s32 dx = player->currentCoords.x - owe->currentCoords.x;
+    s32 dy = player->currentCoords.y - owe->currentCoords.y;
+    s32 forward, side, halfWidth;
+
+    switch (owe->facingDirection)
+    {
+    case DIR_NORTH:
+        forward = -dy;
+        side = dx;
+        break;
+    case DIR_SOUTH:
+        forward = dy;
+        side = dx;
+        break;
+    case DIR_EAST:
+        forward = dx;
+        side = dy;
+        break;
+    case DIR_WEST:
+        forward = -dx;
+        side = dy;
+        break;
+    default:
+        return FALSE;
+    }
+
+    // One lookup: OWE_GetBehaviorInfo scans the table, and this runs every
+    // frame for every waiting OWE.
+    const struct BehaviorOWE *behavior = OWE_GetBehaviorInfo(owe);
+    if (forward < 1 || forward > (s32)behavior->viewDistance)
+        return FALSE;
+
+    if (forward == 1)
+        halfWidth = 0;
+    else if (forward <= 3)
+        halfWidth = 1;
+    else
+        halfWidth = 2;
+    if (halfWidth > ((s32)behavior->viewWidth - 1) / 2)
+        halfWidth = ((s32)behavior->viewWidth - 1) / 2;
+
+    if (abs(side) > halfWidth)
+        return FALSE;
+
+    // Hidden in tall grass: only the tile right in front sees the player.
+    // forward 1 has halfWidth 0, so this is every tile but the one in front.
+    if (forward > 1
+     && (MetatileBehavior_IsTallGrass(player->currentMetatileBehavior)
+      || MetatileBehavior_IsLongGrass(player->currentMetatileBehavior)))
+        return FALSE;
+
+    return TRUE;
+}
+
+static bool32 IsOWESightBlockedAt(s32 x, s32 y)
+{
+    if (MapGridGetCollisionAt(x, y))
+        return TRUE;
+
+    u32 objectEventId = GetObjectEventIdByXY(x, y);
+    if (objectEventId >= OBJECT_EVENTS_COUNT || objectEventId == gPlayerAvatar.objectEventId)
+        return FALSE;
+
+    // Invisible objects (script triggers, hidden followers) are not there to
+    // the eye.
+    struct ObjectEvent *object = &gObjectEvents[objectEventId];
+    if (object->invisible
+     || IsOverworldWildEncounter(object, OWE_ANY)
+     || object->localId == LOCALID_FOLLOWING_POKEMON)
+        return FALSE;
+
+    return TRUE;
+}
+
+// Walks the tiles strictly between the Pokémon and the player along the
+// nearest straight line (rounded half away from zero, so symmetric).
+static bool32 IsOWESightBlocked(struct ObjectEvent *owe, struct ObjectEvent *player)
+{
+    s32 dx = player->currentCoords.x - owe->currentCoords.x;
+    s32 dy = player->currentCoords.y - owe->currentCoords.y;
+    s32 steps = max(abs(dx), abs(dy));
+
+    for (s32 i = 1; i < steps; i++)
+    {
+        s32 x = owe->currentCoords.x + (2 * dx * i + (dx < 0 ? -steps : steps)) / (2 * steps);
+        s32 y = owe->currentCoords.y + (2 * dy * i + (dy < 0 ? -steps : steps)) / (2 * steps);
+        if (IsOWESightBlockedAt(x, y))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+// Hasep: how a Pokémon noticed the player before the overworld catch plan,
+// kept for OVERWORLD CATCH off (plan D20). Running or cycling within the
+// active distance, or standing in a 4x3 rectangle in front of it whatever the
+// behaviour (the four widened in phase 2 were 4x3 too), with no hearing of a
+// walk, no cone, and obstacles and tall grass not hiding the player.
+#define OWE_VIEW_DISTANCE_NO_CATCH  4
+#define OWE_VIEW_WIDTH_NO_CATCH     3
+
+static bool32 CanAwareOWESeePlayer_NoCatch(struct ObjectEvent *owe)
+{
+    if (gPlayerAvatar.runningState == MOVING
+     && TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_DASH | PLAYER_AVATAR_FLAG_BIKE)
+     && IsPlayerInsideOWEActiveDistance(owe))
+        return TRUE;
+
+    struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
+    s32 dx = player->currentCoords.x - owe->currentCoords.x;
+    s32 dy = player->currentCoords.y - owe->currentCoords.y;
+    s32 forward, side;
+
+    switch (owe->facingDirection)
+    {
+    case DIR_NORTH:
+        forward = -dy;
+        side = dx;
+        break;
+    case DIR_SOUTH:
+        forward = dy;
+        side = dx;
+        break;
+    case DIR_EAST:
+        forward = dx;
+        side = dy;
+        break;
+    case DIR_WEST:
+        forward = -dx;
+        side = dy;
+        break;
+    default:
+        return FALSE;
+    }
+
+    // The old test let forward be 0 (the player beside it on the same row).
+    if (forward < 0 || forward > OWE_VIEW_DISTANCE_NO_CATCH
+     || abs(side) > (OWE_VIEW_WIDTH_NO_CATCH - 1) / 2)
+        return FALSE;
+
+    return CanOWEReachPlayer(owe);
+}
+
+bool32 CanAwareOWESeePlayer(struct ObjectEvent *owe)
+{
+    if (owe->movementType == MOVEMENT_TYPE_WANDER_AROUND_OWE)
+        return FALSE;
+
+    // Hit by a Ball that did not hold (ForceOWEToNoticePlayer): no distance
+    // or sight needed. The level is the throw's (overworld_catch.c), where
+    // water and the shore are one: CanOWEReachPlayer would keep a Pokémon
+    // in the water from ever noticing a player who threw from the shore,
+    // and it would keep the unnoticed x2. On another level the bit is used
+    // up (kept, it fired from across the map once the player came back);
+    // a notice clears it in SetSavedOWEMovementState.
+    if (IS_LOCALID_GENERATED_OWE(owe->localId)
+     && (sOWEForcedNoticeMask & (1 << GetSpawnSlotByOWELocalId(owe->localId))))
+    {
+        struct ObjectEvent *thrower = &gObjectEvents[gPlayerAvatar.objectEventId];
+
+        if (!OverworldCatch_AreLevelsApart(owe->currentElevation, thrower->currentElevation))
+            return TRUE;
+        ClearOWEForcedNotice(owe);
+        return FALSE;
+    }
+
+    // OVERWORLD CATCH off (plan D20): the sight from before the plan.
+    if (!IsOverworldCatchEnabled())
+        return CanAwareOWESeePlayer_NoCatch(owe);
+
+    u32 noiseDistance = GetPlayerNoiseDistance(owe);
+    if (noiseDistance != 0 && IsPlayerWithinOWEDistance(owe, noiseDistance))
+        return TRUE;
+
+    struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
+    if (!IsPlayerInOWEViewCone(owe, player))
+        return FALSE;
+
+    if (IsOWESightBlocked(owe, player))
+        return FALSE;
+
+    return CanOWEReachPlayer(owe);
+}
+
+// Whether this Pokémon has noticed the player and is reacting (chasing,
+// fleeing, watching...). The flag is set when it notices and cleared when it
+// goes back to idle, and it survives a map reload with the object.
+bool32 IsOWEAwareOfPlayer(struct ObjectEvent *owe)
+{
+    return IsOverworldWildEncounter(owe, OWE_ANY) && HasSavedOWEMovementState(owe);
+}
+
+static bool32 CanOWEReachPlayer(struct ObjectEvent *owe)
+{
+    // In future, checks similar to trainer_see.c can be included.
+    struct ObjectEvent *player = &gObjectEvents[gPlayerAvatar.objectEventId];
+    return !IsElevationMismatchAt(owe->currentElevation, player->currentCoords.x, player->currentCoords.y);
+}
+
+bool32 IsPlayerInsideOWEActiveDistance(struct ObjectEvent *owe)
+{
+    u32 distance = OWE_DEFAULT_CHASE_RANGE;
+    u32 speciesId = OW_SPECIES(owe);
+
+    if (speciesId != SPECIES_NONE)
+        distance = OWE_GetViewActiveDistance(owe);
+
+    return IsPlayerWithinOWEDistance(owe, distance);
 }
 
 bool32 IsOWENextToPlayer(struct ObjectEvent *owe)

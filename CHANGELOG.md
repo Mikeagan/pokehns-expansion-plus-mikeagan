@@ -6,6 +6,183 @@ tag `v2.0.6.PLUS.3`) as the release notes, and refuses to run without one:
 add the section before releasing. Feature details live in the tables of
 [`README.md`](README.md).
 
+## 2.0.6.PLUS.12
+
+### Added
+- **Throwing Balls at wild Pokémon on the map**: the third to fifth steps
+  of the overworld catching. **R** throws the selected Ball straight ahead, up to 5 tiles,
+  at the first visible wild Pokémon on the line. The player holds out an
+  arm, the Ball (drawn as the Ball you threw) flies in an arc to where the
+  Pokémon stood, opens and draws it in, drops to the ground and shakes up
+  to three times. It does not follow a Pokémon that moves: one that has
+  walked or run off by the time it lands is missed. If it holds, it clicks
+  and the Pokémon is yours without a battle: a banner at the top says so,
+  with a short sound, while the game goes on. Catches in a row pile up like
+  notes, up to three: the newest lies on top, the older ones peek out under
+  it, a strip of paper and its edge each, and they go from the bottom of the pile, each
+  about three seconds after it came or to make room for a newer one, and they clear when a message or a
+  menu opens. No nickname is asked (the Name Rater renames), except with the
+  Nuzlocke's compulsory nicknames, asked once the volley is over. If the
+  Ball does not hold, the Pokémon breaks out, notices you and flees or
+  attacks as its temperament says.
+  - The odds are the battle's own at full HP, **doubled if the Pokémon had
+    not noticed you** (see *Sneaking up* below). `EASY CATCH`, the missing
+    badge penalty and every Ball's bonus apply as in battle; the Quick
+    Ball's bonus is for a Pokémon that has not noticed you.
+  - **A Ball is only used up when it catches**: the count in the bag goes
+    down when the Pokémon stays inside, not at the throw. A Pokémon that
+    breaks out, or a Ball that hits nothing, costs nothing. With nothing on
+    the line it flies the 5 tiles and drops; against a wall, a tree, a person
+    or the edge of a raised platform it hits it and drops. A Ball lying on
+    the ground cannot be walked over. It flies over ledges and over a Pokémon on
+    another level. Water and the shore count as one level: you can throw
+    from the shore at a Pokémon in the water and from Surf at one on land. A follower
+    on the line goes back into its Ball as you throw (the Ball flies over
+    it) and comes out again at your next step.
+  - While a Ball is out (about four seconds at most) the Start menu does
+    not open, and a Pokémon inside a Ball cannot be walked into. A battle
+    that starts meanwhile ends the shaking first: a Pokémon still inside
+    comes out, and the notes of what was caught wait and show up when you
+    are back on the map (also after a message or a menu).
+  - You can keep throwing while Balls are in the air (about one every half
+    second), as many as the Balls you have. A full party sends the Pokémon
+    to the PC. A Ball that arrives at a
+    Pokémon another Ball has already hit drops and comes back.
+  - The Nuzlocke, Species Clause and One Type rules refuse the throw with
+    the battle's messages, and a catch uses the area's encounter. No
+    throwing in the Safari Zone, the Bug-Catching Contest or the Battle
+    Frontier. Roamers and outbreak Pokémon start their battle instead.
+  - **L** switches between Ball and Pokémon; **L held with Left/Right**
+    picks which Ball or which party Pokémon (you stand still meanwhile).
+    In Pokémon mode R sends that Pokémon at the wild one and the battle
+    starts with it in front, from where you stand; your party order does
+    not change. With `BUTTON MODE` on `L=A` there is no switching: R throws
+    what is selected.
+  - **Selection panel**: a small box at the bottom left shows what R will
+    use: the Ball's name and how many you have, or the Pokémon's name and
+    level. It is up while L is held and for about two seconds after a
+    change or a throw, and goes away when a message, a menu or a script
+    takes over, and during a DexNav search (whose window is in the same
+    place). It uses the message box's frame, so it follows the dark UI.
+- **Free flight in the PokeDaisy fork**: the companion-app table
+  (`HASEPSYM`) also lists what PokeDaisy 1.6.0's flight needs (the sprite,
+  map grid and sound functions, the map connections, the map groups' sizes
+  and the heal locations). With the fork's 1.6.0.1 you can take off from the
+  MAP tab and fly over the map, fly to a town the scenic way and fly in a
+  balloon, a helicopter, a zeppelin or a plane (`FLY ON`). Nothing changes
+  in game. The table also says where `ARCEUS FORMULAS` is stored, so the
+  fork's PC view can show the stats that option gives (PokeDaisy Hasep
+  1.6.1.2).
+
+### Changed
+- **Options and Challenges menus reorganised.** The options menu has four
+  tabs instead of three: GENERAL, OVERWORLD, BATTLE and SOUND (the first one
+  was full at 20 rows). The challenge menu has five: the FEATURES tab is gone,
+  its SHINY CHANCE, ITEM DROP and FRONTIER BANS rows are now at the end of MODE.
+  Moved between the menus: `CLOCK TYPE` and `ALT SHINY` to Options · GENERAL,
+  `EASY CATCH` and `LEVEL SCALING` to Challenges · DIFFICULTY (both still
+  changeable in either direction mid-game). `BATTLE SCENE` and `BATTLE STYLE`
+  are in BATTLE, `DARK UI` in GENERAL. Moving an option does not change its
+  value: an existing save keeps every setting. On a new game, `EASY CATCH` and
+  `LEVEL SCALING` now start OFF like every other challenge, while `CLOCK TYPE`
+  and `ALT SHINY` carry over like every other option: from the title screen's
+  Options, or from the save already on the cartridge if they were not touched.
+- **`OVERWORLD CATCH`** (Options · OVERWORLD, ON by default) turns the
+  overworld catching on and off, also mid-game. OFF is the game as it was
+  before it: up to 6 visible Pokémon on land, 3 on water and in caves, 4 in
+  the Safari Zone, replaced every 4 seconds; no throwing, no selection panel,
+  L does nothing on the map and R starts a DexNav search on the registered
+  species; holding B with `AUTORUN` on is a normal walk again (still the slow
+  walk during a DexNav search), and wild Pokémon see you in a 4×3 box in
+  front of them, through trees and grass, and only hear you running or
+  cycling. The cheaper Balls and the shops stay as they are. Turning it on
+  with more Pokémon around than the new cap drops the extra ones in a moment.
+- **`ARCEUS FORMULAS`** (Options · BATTLE, OFF by default): stats, damage
+  and overworld catches as in Pokémon Legends: Arceus.
+  - **Stats**: every Pokémon, yours and the wild and trainers' ones, uses
+    Arceus' stat formula. The effort levels (0-10) come from what the
+    Pokémon already has: its IV gives the starting level as in Arceus (20
+    and up 1, 26 up 2, 31 gives 3) and its EVs add up to 7 more (one per 36
+    EVs), so the top level takes a 31 IV and 252 EVs: IVs and EVs both keep
+    counting. The IV and EV challenges and `BST EQUALIZER` keep
+    working through them. Switching the option recomputes the party at once,
+    each Pokémon keeping its share of HP (a hurt one stays hurt, a fainted
+    one stays fainted, status stays); Pokémon in the PC follow when withdrawn.
+  - **Catching with a thrown Ball** (battles keep the formula of today):
+    Arceus' formula, with **one catch rate, 135, for every species** except
+    the legendary and mythical ones, which keep their own. Your rank is your
+    Johto badges plus 1 as Johto Champion: a Pokémon more than one rank above
+    yours (rank = level / 10, rounded up) gets much harder to catch, and
+    with a Poké Ball can become impossible. A Pokémon that has not noticed
+    you counts twice as one that has, and hitting it from behind adds
+    three quarters. Poké, Great and Ultra Ball have Arceus' values (0.75,
+    1.5, 2.25); every other Ball keeps its own bonus, times 0.75. Master
+    Ball and `EASY CATCH` still always catch.
+  - **Damage**: Arceus' formula, which weighs the level more and the
+    defending stat less than today's, so hits land harder on both sides and
+    battles are a hit or two shorter. Same-type moves get ×1.25 instead of ×1.5 (Adaptability
+    ×1.5), a double weakness ×2.5 instead of ×4 and a double resistance
+    ×0.4 instead of ×0.25. Stat stages, abilities, items, weather and
+    critical hits stay as they are; the messages ("It's super effective!")
+    too. Whatever raises or lowers Attack or Defense (stat stages, Huge
+    Power, Choice Band, badge boosts) multiplies the damage, as Arceus does
+    with its stat boosts: Swords Dance still doubles your hits.
+  - **Early game**: with the bigger HP totals the potions heal what they
+    heal in Legends: Arceus (Potion 60, Super Potion 100, Hyper Potion 150;
+    the bag says so), and wild Pokémon hit softer until your third Johto
+    badge (×0.6 with no badges, ×0.75 with one, ×0.9 with two). Trainers'
+    Pokémon and yours are not affected.
+- Save version 15: an existing save loads with every setting as it was and
+  `OVERWORLD CATCH` ON. A bit left over from the old TRAINER CATCH option,
+  set in some saves, is cleared on the way.
+- **Egg moves and tutor moves are no longer free in the move relearner.**
+  They are the one thing that changes for existing saves: until you pay, the
+  summary screen's relearner (START on the Battle Moves page) offers only
+  level-up moves and TMs. The Egg Move Master in Blackthorn City (house with the
+  Move Deleter) opens egg moves for ¥44,444, once; the Tutor Move Master in
+  Olivine City (house with the fishing guru) opens tutor moves for ¥22,222,
+  once. Both fees are halved again once you are Johto Champion (¥22,222 and
+  ¥11,111). TMs stay available as before. Script and texts are Soulgold's; the
+  fees are half of Soulgold's.
+- **R no longer starts a DexNav search** on the registered species: open
+  the DexNav from the Start menu. On a bike R still swaps Mach and Acro. With
+  `OVERWORLD CATCH` off R starts the search as before.
+- **Fewer visible Pokémon**: the first step of the overworld catching
+  (`docs/plans/overworld-catch.md`). Up to **4** wild Pokémon on land
+  (was 6), **2** on water and in caves (was 3) and **3** in the Safari Zone
+  (was 4), and a full area replaces one of them every 8 seconds instead of
+  every 4. Measured on Route 29 over 67 seconds of play: 4 at most (before:
+  up to 6, above 4 for most of the run) and in Union Cave 1F: 2 at most.
+  A map that has more of them than its cap (a game saved before this
+  version, or land Pokémon around you when you start surfing) drops the
+  extra ones within a second or two, and Pokémon left from land or water
+  are replaced quickly when you start or stop surfing.
+- **Cheaper special Balls**: Net, Nest, Dive, Dusk, Timer, Repeat and
+  Luxury Ball now cost 100 (Luxury was 3000, the others 1000) and Heal Ball
+  50 (was 300). Poké, Great, Ultra and Quick Ball are unchanged.
+- **Special Balls in every Poké Mart**, which did not sell any: Heal, Nest
+  and Repeat Ball from the start, Net, Dive, Dusk, Timer and Luxury Ball from
+  the first badge, and Kurt's seven (Love, Lure, Friend, Heavy, Moon, Fast,
+  Level) from the second badge at 500 each (their price was 1000). Kurt still
+  makes them for Apricorns. Cherrygrove's Mart keeps its short list until the
+  story restocks it.
+- **Sneaking up on wild Pokémon**: the second step of the overworld
+  catching. With `AUTORUN` on, **holding B is now a slow walk** (it was a
+  normal walk), and wild Pokémon on the map cannot hear it. They hear you
+  running or cycling within 5 tiles and walking within 2, in every
+  direction. They see you in a cone in front of them (1 tile wide right in
+  front, 3 at two or three tiles, 5 further on), 4 or 5 tiles deep
+  depending on their temperament (it was a 4×3 box for all), and not
+  through trees, walls or people. Standing in tall grass hides you from
+  anything but the tile right in front. With `AUTORUN` off nothing changes:
+  B still runs and there is no slow walk.
+- **`AUTORUN` is on by default on a fresh cartridge** (it was off), so the
+  slow walk is there from the start. Existing saves keep the setting they
+  have, and so does a New Game started over one (the title options carry
+  over): turn `AUTORUN` on in the options to get the slow walk.
+- **DexNav creeping is on B**: during a DexNav search holding B is the
+  slow, quiet walk (it was A), whatever `AUTORUN` says.
+
 ## 2.0.6.PLUS.11
 
 ### Added
