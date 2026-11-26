@@ -538,6 +538,41 @@ const u8 *const gStatusConditionStringsTable[][2] =
     {gStatusConditionString_LoveJpn, gText_Love}
 };
 
+static void CheckNuggetPokerusOnBattleStart(void)
+{
+    u32 i;
+    u8 pokerusValue = 0x11; // Strain 1, 1 day active
+
+    if (gBattleTypeFlags & (BATTLE_TYPE_LINK | BATTLE_TYPE_RECORDED | BATTLE_TYPE_FRONTIER | BATTLE_TYPE_SAFARI))
+        return;
+
+    for (i = 0; i < PARTY_SIZE; i++)
+    {
+        struct Pokemon *mon = &gPlayerParty[i];
+        u16 species = GetMonData(mon, MON_DATA_SPECIES_OR_EGG);
+        u16 heldItem;
+        u32 chance = 0;
+
+        if (species == SPECIES_NONE || species == SPECIES_EGG)
+            continue;
+
+        // Skip if the Pokémon already has or has had Pokérus
+        if (GetMonData(mon, MON_DATA_POKERUS) != 0)
+            continue;
+
+        heldItem = GetMonData(mon, MON_DATA_HELD_ITEM);
+        if (heldItem == ITEM_NUGGET)
+            chance = 10; // 10% chance (adjust as needed)
+        else if (heldItem == ITEM_BIG_NUGGET)
+            chance = 20; // 20% chance (adjust as needed)
+
+        if (chance > 0 && (Random() % 100) < chance)
+        {
+            SetMonData(mon, MON_DATA_POKERUS, &pokerusValue);
+        }
+    }
+}
+
 void CB2_InitBattle(void)
 {
     if (!gTestRunnerEnabled)
@@ -677,6 +712,10 @@ static void CB2_InitBattleInternal(void)
                 }
                 for (i = 0; i < PARTY_SIZE; i++)
                     gPlayerParty[i] = gEnemyParty[i];
+            }
+            else
+            {
+                CheckNuggetPokerusOnBattleStart();
             }
         }
     }
