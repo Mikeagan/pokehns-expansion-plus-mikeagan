@@ -44,6 +44,10 @@ conclude, la via più rapida è una build usa-e-getta con una condizione forzata
 centro schermo. Due build da tre minuti hanno chiuso un problema su cui il
 ragionamento girava a vuoto da un'ora. Ricordati di `cp` del file prima.
 
+Spostate in `docs/claude/overworld-catch-history.md` (in fondo): **foto frame per
+frame con GDB** (breakpoint con `commands`, `gSprites`) e **screenshot del README**
+(debug per squadra e Ball, titolo con la versione).
+
 ## Memoria, musica e ora via GDB
 
 - **Leggere il brano in riproduzione, per verificare la musica.** Con
@@ -184,29 +188,6 @@ numero da `data/maps/map_groups.json`, es. Violet Gym = 3/5).
   "a 0,5 s" possono distare pochi frame di gioco. Per vincolare l'ordine si
   allunga un timer in RAM invece di contare sul tempo.
 
-## Animazioni frame per frame (overworld-catch fase 4, 17/11)
-
-- **Carica l'ELF in GDB** (`file pokehns.elf`) prima di mettere breakpoint:
-  senza, GDB non sa che il codice è Thumb e i breakpoint non scattano mai
-  (il gioco gira libero e lo script aspetta per sempre).
-- **GDB in modo sincrono**: `continue` (non `continue &`) e, per fermarlo,
-  `kill -INT $(pgrep -x gdb-multiarch)` invece del comando `interrupt`.
-  Mescolare comandi asincroni da una fifo dà "Cannot execute this command
-  while the target is running" e comandi persi.
-- **Una foto per frame**: breakpoint su una funzione chiamata una volta a
-  frame (`OverworldCatch_Update`) con `commands` che contano i frame,
-  fanno `eval "shell import ... %03d.png", $f` e premono i tasti con
-  `shell xdotool keydown/keyup` a frame precisi; `continue` dentro i
-  `commands` finché il contatore non arriva. 240 frame in ~20 s.
-- **Leggere lo stato di uno sprite**: `gSprites` (da `nm`), struct da 0x44,
-  `animNum` a +0x2A, `animPaused` = bit 6 di +0x2C. È così che si è visto che
-  la posa veniva sovrascritta a ogni frame, cosa che a occhio non si vedeva.
-- **Prove in campo aperto**: gli OWE aggressivi già allertati caricano il
-  giocatore fra un comando e l'altro e fanno partire una lotta (durante la
-  quale `OverworldCatch_Update` non gira). Conviene un punto con pochi
-  inseguitori (Route 43 del salvataggio dell'utente, di giorno) e ricordarsi
-  in che modalità (Ball/Pokémon) è rimasto L.
-
 ## Partita nuova veloce e ROM con trucchi (overworld-catch fase 5, 17/11)
 
 - Toolchain assente in un container nuovo: `apt-get update` e poi
@@ -242,3 +223,53 @@ numero da `data/maps/map_groups.json`, es. Violet Gym = 3/5).
   toccano): per provare la collisione con la Ball a terra si scrive un
   record di `sCatch.throws` (48 byte: stato a 0, timer a 1, `spriteId` 64 a
   12, `landX/Y` a 34, bit `landBlocks` a 38) in un posto senza OWE.
+
+## Lanci mirati e lotte di prova (side-quests fase 2, 28/11)
+
+- **Coordinate degli oggetti = mappa + 7** (`MAP_OFFSET`): il giocatore sul
+  warp (56,25) del Percorso 36 sta a `currentCoords` (63,32).
+- **Mirare a un OWE che si muove non funziona**: la Ball va dove stava. ROM
+  strumentata con un byte di trucchi letto da `OverworldCatch_Update`:
+  `FreezeObjectEvent` su tutti gli OWE (`trainerType` 0xFF), poi
+  `Unfreeze`; "notato" forzato con `warpArrowSpriteId |= 0x80`. Il ciclo che
+  funziona: OWE liberi, a ogni lettura si cerca uno allineato entro 5
+  caselle, **lo si congela subito**, ci si gira e si lancia (R). Una cattura
+  (banner) li scongela tutti.
+- **Girarsi senza muoversi**: con AUTORUN acceso anche un tocco di 0,03 s fa
+  un passo; con B tenuto (passo lento) un tocco di 0,05 s gira e basta, e il
+  passo lento non si sente. **Il polling della RAM ferma il gioco**: aspettare
+  0,3 s fra una lettura e l'altra, se no un passo non finisce mai.
+- **Stub GDB**: la risposta a una scrittura `M` è `OK`; un client che salta
+  i pacchetti che cominciano per `O` (output della console) aspetta per
+  sempre.
+- **EASY CATCH** (SB3 +0x2F bit 3) rende ogni cattura `CAPTURE_GUARANTEED`:
+  niente dadi, niente critica. Il `.sav` dell'utente ce l'ha acceso.
+- Lotta selvatica a OVERWORLD CATCH spenta: correre su e giù nell'erba del
+  Percorso 35 nord (mappa (30,9)); i selvatici inseguono e toccano. Nella
+  borsa il cursore ricorda la tasca e la Ball; dalla prima voce Su va su
+  CLOSE BAG.
+- Gli OWE in acqua nascono **solo in Surf**: lo stagno del Percorso 35 si
+  raggiunge dal warp 0 (cancello di Fiordoropoli), riva est a (25,31).
+
+## Trucchi su Select e lanci di prova (side-quests fase 6, 29/11)
+
+- **Select da solo in campo apre lo script "An item in the BAG can be
+  registered"**: blocca i controlli e il suo `releaseall` **scongela tutti gli
+  oggetti**. Un trucco su "Select + tasto" va premuto con i due tasti nello
+  stesso `keydown`, e un OWE congelato va ricongelato a ogni frame finché non
+  si lancia.
+- **Il lancio vuole `FLAG_SYS_POKEMON_GET`** (`OverworldCatch_TryThrow`):
+  `ScriptGiveMon` non lo alza. La Ball lanciata è `gLastThrownBall` se è in
+  borsa; in lotta R lancia la stessa (`gBallToDisplay`).
+- Un OWE da piazzare davanti al giocatore: farlo **qualche decina di frame
+  dopo** il tasto (il giocatore si sta ancora girando o fa un passo), con
+  `MoveObjectEventToMapCoords` (sposta anche lo sprite).
+- Lotta selvatica di prova: `CreateScriptedWildMon` + `BattleSetup_StartScriptedWildBattle`.
+  Un Unown in lotta ha lo sprite della A qualunque sia la lettera (la lettera
+  sta nella personality).
+- Una `static` inizializzata a un valore diverso da zero in `overworld.c` va
+  in `.data`, che il linker scarta: errore di link. Usare 0 come "nessuno".
+- Gli NPC del laboratorio delle Rovine vagano: nella ROM di prova
+  `FreezeObjectEvent` su tutti a ogni frame (a controlli liberi).
+- Un salvataggio in gioco seguito subito da `pkill mgba` può non arrivare sul
+  `.sav`: aspettare qualche secondo dopo "SAVING..." e controllare l'ora del file.

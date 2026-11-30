@@ -21,13 +21,26 @@
 #define QUEST_KANTO_BADGES 1
 #define QUEST_TCLONER      2
 #define QUEST_REDS_PATH    3
+#define QUEST_THROW_MASTER 4 // side quest A (docs/plans/side-quests.md)
+#define QUEST_NINJA        5 // side quest B
+#define QUEST_EEVEE        6 // side quest C
+#define QUEST_HYPER        7 // side quest J
+#define QUEST_OAK_STARTERS 8 // side quest D
+#define QUEST_JOHTO_DEX       9  // side quest F
+#define QUEST_TYPE_COLLECTOR 10 // side quest G
+#define QUEST_KURT_BALLS     11 // side quest E
+#define QUEST_UNOWN_REPORT   12 // side quest H
+#define QUEST_EGG_SURVEY     13 // side quest I
+#define QUEST_SAFARI         14 // side quest M
+#define QUEST_DEXNAV_CENSUS  15 // side quest L
+#define QUEST_ACE_TRAINERS   16 // side quest K
 
 #if QUEST_BOOK_TEST_QUESTS
-#define QUEST_TEST_STEPS  4
-#define QUEST_TEST_BADGES 5
-#define QUEST_COUNT       6
+#define QUEST_TEST_STEPS  17
+#define QUEST_TEST_BADGES 18
+#define QUEST_COUNT       19
 #else
-#define QUEST_COUNT       4
+#define QUEST_COUNT       17
 #endif
 
 // Quests that keep their state in the quest book because the game has it

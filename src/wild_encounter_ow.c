@@ -1,4 +1,5 @@
 #include "global.h"
+#include "side_quests.h"
 #include "wild_encounter_ow.h"
 #include "overworld_catch.h"
 #include "option_menu.h"
@@ -68,7 +69,7 @@ STATIC_ASSERT(OWE_SPAWNS_MAX_SAFARI_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapSafar
 #define OWE_SPAWN_HEIGHT_RADIUS         (OWE_SPAWN_HEIGHT_TOTAL - 1) / 2    // Distance from center to top/bottom edge (not including center).
 
 #define OWE_SPAWN_TIME_REPLACEMENT_NO_CATCH 240 // Hasep: the time before the catch plan, while OVERWORLD CATCH is off (plan D20).
-#define OWE_SPAWN_TIME_REPLACEMENT      480 // The number of frames before an existing spawn will be replaced with a new one (requires WE_OWE_SPAWN_REPLACEMENT). Hasep: 480, was 240 (catch plan D3: with the caps lowered, a full area churns half as often).
+#define OWE_SPAWN_TIME_REPLACEMENT      360 // The number of frames before an existing spawn will be replaced with a new one (requires WE_OWE_SPAWN_REPLACEMENT). Hasep: 360 (issue #83, user 23/11: land cap 3, fewer Pokémon but a new one more often, each lives ~18 s); was 480 (catch plan D3), 240 upstream.
 #define OWE_SPAWN_TIME_LURE             0
 #define OWE_SPAWN_TIME_MINIMUM          30  // The minimum value the spawn wait time can be reset to. Prevents spawn attempts every frame.
 #define OWE_SPAWN_TIME_PER_ACTIVE       30  // The number of frames that will be added to the countdown per currently active spawn.
@@ -76,7 +77,7 @@ STATIC_ASSERT(OWE_SPAWNS_MAX_SAFARI_NO_CATCH <= OWE_SPAWNS_MAX, OWESpawnCapSafar
 #define OWE_DEFAULT_CHASE_RANGE         5
 #define OWE_RESTORED_MOVEMENT_FUNC_ID   10
 
-// Hasep: 0xFFFF, was 0xFF. The countdown is a u16 now: 480 frames (OWE_SPAWN_TIME_REPLACEMENT) does not fit a u8 and a u8 could only hold 254 next to this marker.
+// Hasep: 0xFFFF, was 0xFF. The countdown is a u16 now: OWE_SPAWN_TIME_REPLACEMENT (360 frames, 480 before) does not fit a u8 and a u8 could only hold 254 next to this marker.
 #define OWE_NO_ENCOUNTER_SET            0xFFFF
 #define OWE_INVALID_SPAWN_SLOT          0xFF
 
@@ -639,7 +640,11 @@ void CreateMonFromOWE(struct Pokemon *mon, const struct ObjectEvent *owe)
     u32 speciesId = OW_SPECIES(owe);
     bool32 shiny = OW_SHINY(owe) ? TRUE : FALSE;
     u32 gender = OW_FEMALE(owe) ? MON_FEMALE : MON_MALE;
-    u32 personality = GetMonPersonality(speciesId, gender, PickWildMonNature(speciesId), RANDOM_UNOWN_LETTER);
+    // The object holds an Unown's letter in its species (SetSpeciesInfoForOWE:
+    // GetUnownSpeciesId), the form species for B to ? and plain SPECIES_UNOWN
+    // for A. A random letter here turned every A into another letter.
+    u32 unownLetter = (speciesId == SPECIES_UNOWN) ? 1 : RANDOM_UNOWN_LETTER; // 1 is A
+    u32 personality = GetMonPersonality(speciesId, gender, PickWildMonNature(speciesId), unownLetter);
 
     CreateMonWithIVs(mon, speciesId, GetOWELevel(owe), personality, OTID_STRUCT_PLAYER_ID, USE_RANDOM_IVS);
     TryApplyPokeblockBonus(mon, speciesId);
@@ -722,6 +727,9 @@ void StartWildBattleWithOWE(struct ScriptContext *ctx)
         UnfreezeObjectEvents();
         return;
     }
+
+    // Side quest B: every branch below starts a battle.
+    SideQuests_OnWildBattleStart();
 
     if (category < ROAMER_COUNT && StartWildBattleWithOWE_CheckRoamer(category))
         return;
@@ -1382,6 +1390,9 @@ void TryTriggerOverworldWildEncounter(struct ObjectEvent *obstacle, struct Objec
 
     gSpecialVar_LastTalked = wildMon->localId;
     gSelectedObjectEvent = GetObjectEventIdByLocalId(wildMon->localId);
+    // Side quest B: the first argument is the one that moved. A wild
+    // Pokémon walking into the player is not a sneak attack.
+    SideQuests_NoteOWEMovedIntoPlayer(!playerFollowerIsObstacleOWE);
 
     // Stop the bobbing animation.
     if (wildMon->movementActionId >= MOVEMENT_ACTION_WALK_IN_PLACE_NORMAL_DOWN && wildMon->movementActionId <= MOVEMENT_ACTION_WALK_IN_PLACE_NORMAL_RIGHT)

@@ -10,6 +10,7 @@
 #include "battle_ai_main.h"
 #include "battle_ai_util.h"
 #include "candy_jar.h"
+#include "side_quests.h"
 #include "battle_scripts.h"
 #include "battle_switch_in.h"
 #include "battle_environment.h"
@@ -11092,6 +11093,13 @@ static u32 ComputeCaptureOdds(u32 wildMonBattler, u32 playerBattler)
     struct CaptureParams params;
     struct BattlePokemon *battleMon = &gBattleMons[wildMonBattler];
 
+    // The TcloneR takes a Trainer's Pokemon no matter what: when it lets the
+    // Ball be thrown at all (Cmd_handleballthrow blocks it otherwise), the
+    // catch is certain, through the Master Ball's own path (three shakes,
+    // FinalizeCapture, RecordTrainerMonCaught). Wild battles are untouched.
+    if ((gBattleTypeFlags & BATTLE_TYPE_TRAINER) && CanCatchTrainerMon())
+        return CAPTURE_GUARANTEED;
+
     params.species = battleMon->species;
     params.level = battleMon->level;
     params.hp = battleMon->hp;
@@ -11116,19 +11124,38 @@ static u32 ComputeCaptureOdds(u32 wildMonBattler, u32 playerBattler)
     return ComputeCaptureOddsFromParams(&params);
 }
 
-static bool32 CriticalCapture(u32 odds)
+// Also rolled by the field throw (overworld_catch.c), so both ways of
+// catching agree on when a capture is critical.
+bool32 CriticalCapture(u32 odds)
 {
     u32 numCaught;
     u32 totalDexCount;
     u32 charmBoost = 1;
 
+#if IS_HNS
+    // HnS: critical captures come with the Catching Charm, the Throw Master
+    // side quest's prize (docs/plans/side-quests.md, D3). Without it the game
+    // stays as it was, B_CRITICAL_CAPTURE off.
+    if (B_CRITICAL_CAPTURE == FALSE && !CheckBagHasItem(ITEM_CATCHING_CHARM, 1))
+        return FALSE;
+#else
     if (B_CRITICAL_CAPTURE == FALSE)
         return FALSE;
+#endif
 
+#if IS_HNS
+    // The same list GetNationalPokedexCount counts over: HnS's obtainable
+    // dex (Gen 1-3, their later evolutions, regional forms, the added
+    // legendaries), without its NONE entry. The Johto dex (283) against that
+    // count put the top tier at 262 caught, half of what can be caught (user,
+    // review of #89).
+    totalDexCount = OBTAINABLE_DEX_COUNT - 1;
+#else
     if (B_CRITICAL_CAPTURE_LOCAL_DEX == TRUE)
         totalDexCount = REGIONAL_DEX_COUNT;
     else
         totalDexCount = OBTAINABLE_DEX_COUNT;
+#endif
 
     if (CheckBagHasItem(ITEM_CATCHING_CHARM, 1))
         charmBoost = (100 + B_CATCHING_CHARM_BOOST) / 100;
@@ -11259,6 +11286,27 @@ static void Cmd_handleballthrow(void)
     }
 }
 
+// The side quests' catch entry point (side_quests.h), once the Pokémon is
+// the player's: the field throw calls it from GiveCaughtMon.
+// Set by trysetcaughtmondexflags, which comes before givecaughtmon in the
+// ball's script: whether this catch is a new Pokédex entry (side quest L).
+static bool8 sCaughtSpeciesIsNew;
+
+static void RecordSideQuestCatch(struct Pokemon *caughtMon)
+{
+    struct SideQuestCatch caught = {0};
+
+    caught.species = GetMonData(caughtMon, MON_DATA_SPECIES);
+    caught.personality = GetMonData(caughtMon, MON_DATA_PERSONALITY);
+    caught.ball = gLastThrownBall;
+    // battleTurnCounter goes up at the end of each turn (battle_main.c).
+    caught.firstTurn = (gBattleResults.battleTurnCounter == 0);
+    caught.trainerMon = ((gBattleTypeFlags & BATTLE_TYPE_TRAINER) != 0);
+    caught.newDexEntry = sCaughtSpeciesIsNew;
+    sCaughtSpeciesIsNew = FALSE;
+    SideQuests_OnCatch(&caught);
+}
+
 static void Cmd_givecaughtmon(void)
 {
     CMD_ARGS(const u8 *passInstr);
@@ -11380,7 +11428,10 @@ static void Cmd_givecaughtmon(void)
                 break;
         }
 
-        if (GiveCapturedMonToPlayer(caughtMon) != MON_GIVEN_TO_PARTY
+        u32 givenTo = GiveCapturedMonToPlayer(caughtMon);
+        if (givenTo != MON_CANT_GIVE)
+            RecordSideQuestCatch(caughtMon);
+        if (givenTo != MON_GIVEN_TO_PARTY
          && gBattleCommunication[MULTISTRING_CHOOSER] != B_MSG_SWAPPED_INTO_PARTY)
         {
             if (!ShouldShowBoxWasFullMessage())
@@ -11435,10 +11486,12 @@ static void Cmd_trysetcaughtmondexflags(void)
 
     if (GetSetPokedexFlag(SpeciesToNationalPokedexNum(species), FLAG_GET_CAUGHT))
     {
+        sCaughtSpeciesIsNew = FALSE;
         gBattlescriptCurrInstr = cmd->failInstr;
     }
     else
     {
+        sCaughtSpeciesIsNew = TRUE;
         HandleSetPokedexFlag(SpeciesToNationalPokedexNum(species), FLAG_SET_CAUGHT, personality);
         gBattlescriptCurrInstr = cmd->nextInstr;
     }

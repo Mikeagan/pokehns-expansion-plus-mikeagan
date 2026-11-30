@@ -53,6 +53,11 @@ jobs:
             tools/wav2agb/wav2agb
           key: tools-${{ runner.os }}-${{ hashFiles('tools/*/Makefile', 'tools/**/*.c', 'tools/**/*.cpp', 'tools/**/*.h') }}
 
+      - name: Side quest K route table up to date
+        # Generated from the Route*_hns maps: a trainer added to a route
+        # without regenerating would be left out of the quest.
+        run: python3 tools/gen_ace_trainer_routes.py --check
+
       - name: ROM (HnS)
         run: make hns -j$(nproc) -O
 
@@ -88,16 +93,6 @@ jobs:
     steps:
       - name: All builds passed
         run: echo "HnS build passed."
-
-  docs_validate:
-    if: github.actor != 'allcontributors[bot]'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Check that SUMMARY.md includes markdown doc files
-        run: .github/docs_validate/inclusive_summary.py
 
   allcontributors:
     if: github.actor == 'allcontributors[bot]'

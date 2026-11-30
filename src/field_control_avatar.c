@@ -32,6 +32,7 @@
 #include "pokemon.h"
 #include "safari_zone.h"
 #include "script.h"
+#include "side_quests.h"
 #include "secret_base.h"
 #include "sound.h"
 #include "start_menu.h"
@@ -861,8 +862,24 @@ static bool8 TryStartStepCountScript(u16 metatileBehavior)
         if (ShouldEggHatch())
         {
             IncrementGameStat(GAME_STAT_HATCHED_EGGS);
+            SideQuests_OnEggHatched();
             ScriptContext_SetupScript(EventScript_EggHatch);
             return TRUE;
+        }
+        // The calls wait for the end of the Safari or the Bug Contest: the
+        // return below would skip that step's counter or timer.
+        if (!GetSafariZoneFlag() && !GetBugContestFlag())
+        {
+            if (Census_ShouldCall())
+            {
+                ScriptContext_SetupScript(NewBarkTown_EventScript_CensusCall);
+                return TRUE;
+            }
+            if (AceTrainers_ShouldCall())
+            {
+                ScriptContext_SetupScript(CherrygroveCity_EventScript_AceTrainerCall);
+                return TRUE;
+            }
         }
         if (AbnormalWeatherHasExpired() == TRUE)
         {

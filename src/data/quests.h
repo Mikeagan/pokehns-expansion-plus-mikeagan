@@ -11,10 +11,13 @@
 
 
 #include "battle_partner.h"
+#include "option_menu.h"
+#include "side_quests.h"
 #include "tcloner.h"
 #include "constants/event_objects.h"
 #include "constants/flags.h"
 #include "constants/items.h"
+#include "constants/side_quests.h"
 #include "constants/species.h"
 #include "constants/vars.h"
 #include "string_util.h"
@@ -460,23 +463,866 @@ static bool32 IsRedsPathChallengeDone(u32 subquest)
     return RedsPath_IsChallengeWon(subquest);
 }
 
+// ---- A: Throw Master (side quest, docs/plans/side-quests.md) ----
+//
+// Hidden until the Camper on Route 36 is told yes. The counts and the prizes
+// live in VAR_SQ_THROW_MASTER (constants/side_quests.h). Step 1 is the same
+// quest with OVERWORLD CATCH off: only the first task can be done then (D2).
+
+static const u8 sText_ThrowMasterName[] = _("Throw Master");
+static const u8 sText_Route36[] = _("Route 36");
+static const u8 sText_ThrowMasterStep0[] = _("Unseen, far, water so far:\n{STR_VAR_1}.");
+static const u8 sText_ThrowMasterStep1[] = _("Unseen so far: {STR_VAR_1}. The rest\nneeds OVERWORLD CATCH on.");
+static const u8 sText_ThrowMasterDone[] = _("The Camper's three tests are\nbehind you. The Charm is yours.");
+
+#define THROW_MASTER_STEP_CATCH_ON  0
+#define THROW_MASTER_STEP_CATCH_OFF 1
+#define THROW_MASTER_STEP_REWARD    2
+
+static const struct QuestStep sThrowMasterSteps[] =
+{
+    [THROW_MASTER_STEP_CATCH_ON]  = { sText_ThrowMasterStep0, sText_Route36, OBJ_EVENT_GFX_CAMPER_HNS, QUEST_SPRITE_OBJECT },
+    [THROW_MASTER_STEP_CATCH_OFF] = { sText_ThrowMasterStep1, sText_Route36, OBJ_EVENT_GFX_CAMPER_HNS, QUEST_SPRITE_OBJECT },
+    // desc NULL: the book's own "your reward is waiting" text.
+    [THROW_MASTER_STEP_REWARD]    = { NULL,                   sText_Route36, OBJ_EVENT_GFX_CAMPER_HNS, QUEST_SPRITE_OBJECT },
+};
+
+static const struct QuestStep sThrowMasterDone = { sText_ThrowMasterDone, sText_Route36, ITEM_CATCHING_CHARM, QUEST_SPRITE_ITEM };
+
+static const u8 sText_Done[] = _("Done");
+static const u8 sText_ThrowMasterTask0[] = _("Unseen");
+static const u8 sText_ThrowMasterTask1[] = _("Long Shot");
+static const u8 sText_ThrowMasterTask2[] = _("On the Water");
+static const u8 sText_ThrowMasterTaskDesc0[] = _("10 Pokémon caught before\nthey noticed you.");
+static const u8 sText_ThrowMasterTaskDesc1[] = _("5 Pokémon caught with a\nBall thrown from 5 tiles.");
+static const u8 sText_ThrowMasterTaskDesc2[] = _("3 Pokémon caught while\nthey were on the water.");
+
+static const struct QuestSubquestInfo sThrowMasterSubquests[THROW_MASTER_TASK_COUNT] =
+{
+    [THROW_MASTER_TASK_UNNOTICED] = { sText_ThrowMasterTask0, sText_ThrowMasterTaskDesc0, sText_Route36, ITEM_QUICK_BALL, QUEST_SPRITE_ITEM, sText_Done },
+    [THROW_MASTER_TASK_FAR]       = { sText_ThrowMasterTask1, sText_ThrowMasterTaskDesc1, sText_Route36, ITEM_ULTRA_BALL, QUEST_SPRITE_ITEM, sText_Done },
+    [THROW_MASTER_TASK_WATER]     = { sText_ThrowMasterTask2, sText_ThrowMasterTaskDesc2, sText_Route36, ITEM_DIVE_BALL,  QUEST_SPRITE_ITEM, sText_Done },
+};
+
+static void GetThrowMasterProgress(struct QuestProgress *progress)
+{
+    progress->step = IsOverworldCatchEnabled() ? THROW_MASTER_STEP_CATCH_ON : THROW_MASTER_STEP_CATCH_OFF;
+    switch (ThrowMaster_GetState())
+    {
+    case THROW_MASTER_STATE_NEW:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    case THROW_MASTER_STATE_REWARD:
+    case THROW_MASTER_STATE_CHARM:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = THROW_MASTER_STEP_REWARD;
+        break;
+    case THROW_MASTER_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_ACTIVE;
+        break;
+    }
+}
+
+static bool32 IsThrowMasterTaskDone(u32 subquest)
+{
+    return ThrowMaster_IsTaskDone(subquest);
+}
+
+// {STR_VAR_1}: the three counts against their goals, "3/10, 1/5, 0/3"; with
+// OVERWORLD CATCH off only the first.
+static void BufferThrowMasterText(void)
+{
+    u8 *str = ConvertIntToDecimalStringN(gStringVar1, ThrowMaster_GetCount(THROW_MASTER_TASK_UNNOTICED), STR_CONV_MODE_LEFT_ALIGN, 2);
+
+    str = StringCopy(str, COMPOUND_STRING("/"));
+    str = ConvertIntToDecimalStringN(str, THROW_MASTER_UNNOTICED_GOAL, STR_CONV_MODE_LEFT_ALIGN, 2);
+    if (!IsOverworldCatchEnabled())
+        return;
+    str = StringCopy(str, COMPOUND_STRING(", "));
+    str = ConvertIntToDecimalStringN(str, ThrowMaster_GetCount(THROW_MASTER_TASK_FAR), STR_CONV_MODE_LEFT_ALIGN, 1);
+    str = StringCopy(str, COMPOUND_STRING("/"));
+    str = ConvertIntToDecimalStringN(str, THROW_MASTER_FAR_GOAL, STR_CONV_MODE_LEFT_ALIGN, 1);
+    str = StringCopy(str, COMPOUND_STRING(", "));
+    str = ConvertIntToDecimalStringN(str, ThrowMaster_GetCount(THROW_MASTER_TASK_WATER), STR_CONV_MODE_LEFT_ALIGN, 1);
+    str = StringCopy(str, COMPOUND_STRING("/"));
+    ConvertIntToDecimalStringN(str, THROW_MASTER_WATER_GOAL, STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- B: Ninja School (side quest, docs/plans/side-quests.md) ----
+//
+// Hidden until Janine's student outside the Fuchsia Gym is told yes. The count is
+// in VAR_SQ_NINJA (constants/side_quests.h). No subquests.
+
+static const u8 sText_NinjaName[] = _("Ninja School");
+static const u8 sText_FuchsiaCity[] = _("Fuchsia City");
+static const u8 sText_NinjaStep0[] = _("Touch a Pokémon that has not seen\nyou to start a battle: {STR_VAR_1} left.");
+static const u8 sText_NinjaDone[] = _("Janine's student is pleased.\nThe Focus Sash is yours.");
+
+#define NINJA_STEP_ACTIVE 0
+#define NINJA_STEP_REWARD 1
+
+static const struct QuestStep sNinjaSteps[] =
+{
+    [NINJA_STEP_ACTIVE] = { sText_NinjaStep0, sText_FuchsiaCity, OBJ_EVENT_GFX_JANINE_HNS, QUEST_SPRITE_OBJECT },
+    [NINJA_STEP_REWARD] = { NULL,             sText_FuchsiaCity, OBJ_EVENT_GFX_JANINE_HNS, QUEST_SPRITE_OBJECT },
+};
+
+static const struct QuestStep sNinjaDone = { sText_NinjaDone, sText_FuchsiaCity, ITEM_FOCUS_SASH, QUEST_SPRITE_ITEM };
+
+static void GetNinjaProgress(struct QuestProgress *progress)
+{
+    switch (Ninja_GetState())
+    {
+    case NINJA_STATE_NEW:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    case NINJA_STATE_REWARD:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = NINJA_STEP_REWARD;
+        break;
+    case NINJA_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = NINJA_STEP_ACTIVE;
+        break;
+    }
+}
+
+// {STR_VAR_1}: battles still to start.
+static void BufferNinjaText(void)
+{
+    u32 count = Ninja_GetCount();
+
+    ConvertIntToDecimalStringN(gStringVar1, count < NINJA_GOAL ? NINJA_GOAL - count : 0, STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- C: Eevee in the Sun ----
+//
+// Hidden until the old lady of the Celadon Mansion tells her story, which she
+// does once Red's Path is complete. State in two flags (side_quests.c).
+
+static const u8 sText_EeveeName[] = _("Eevee in the Sun");
+static const u8 sText_CeladonMansion[] = _("Celadon Mansion");
+static const u8 sText_EeveeStep0[] = _("Show an Umbreon to the old lady\nof the Celadon Mansion.");
+static const u8 sText_EeveeDone[] = _("She saw an Umbreon at last.\nYou have her last Eevee.");
+
+static const struct QuestStep sEeveeSteps[] =
+{
+    { sText_EeveeStep0, sText_CeladonMansion, OBJ_EVENT_GFX_OLD_WOMAN_HNS, QUEST_SPRITE_OBJECT },
+};
+
+static const struct QuestStep sEeveeDone = { sText_EeveeDone, sText_CeladonMansion, SPECIES_EEVEE, QUEST_SPRITE_MON };
+
+static void GetEeveeProgress(struct QuestProgress *progress)
+{
+    switch (Eevee_GetState())
+    {
+    case EEVEE_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        break;
+    case EEVEE_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+// ---- J: Hyper Training ----
+//
+// Hidden until the black belt outside the Saffron Dojo is told yes, and
+// hidden again while PLAYER IVs is not normal (plan D8) unless it is done.
+
+static const u8 sText_HyperName[] = _("Hyper Training");
+static const u8 sText_SaffronCity[] = _("Saffron City");
+static const u8 sText_HyperStep0[] = _("Show a Level 100 Pokémon to the\nblack belt outside the Dojo.");
+static const u8 sText_HyperDone[] = _("The black belt does Hyper\nTraining for BOTTLE CAPs.");
+
+static const struct QuestStep sHyperSteps[] =
+{
+    { sText_HyperStep0, sText_SaffronCity, OBJ_EVENT_GFX_BLACK_BELT_HNS, QUEST_SPRITE_OBJECT },
+};
+
+static const struct QuestStep sHyperDone = { sText_HyperDone, sText_SaffronCity, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM };
+
+static void GetHyperProgress(struct QuestProgress *progress)
+{
+    // The trainer refuses while PLAYER IVs is not normal, but a quest already
+    // finished stays finished.
+    if (FlagGet(FLAG_SQ_HYPER_DONE))
+        progress->state = QUEST_STATE_COMPLETED;
+    else if (Hyper_GetState() == HYPER_STATE_ACTIVE)
+        progress->state = QUEST_STATE_ACTIVE;
+    else
+        progress->state = QUEST_STATE_LOCKED;
+}
+
+// ---- D: Oak's Starters ----
+//
+// Hidden until Oak has told the first story (side_quests.c). One step pair per
+// part: win more of Red's Path challenges, then go back to Oak. {STR_VAR_1} is
+// the challenges still to win.
+
+static const u8 sText_OakName[] = _("Oak's Starters");
+static const u8 sText_OakWait[] = _("Red's Path challenges left to\nwin: {STR_VAR_1}. Then go back to Oak.");
+static const u8 sText_OakDone[] = _("Oak found a trainer for the three\nstarters Red left in his care.");
+
+#define OAK_STEP_WAIT   0 // + the part, 0-2
+#define OAK_STEP_REWARD 3 // + the part, 0-2
+
+static const struct QuestStep sOakSteps[] =
+{
+    [OAK_STEP_WAIT + 0]   = { sText_OakWait, sText_PalletTown, OBJ_EVENT_GFX_PROF_OAK_HNS, QUEST_SPRITE_OBJECT },
+    [OAK_STEP_WAIT + 1]   = { sText_OakWait, sText_PalletTown, OBJ_EVENT_GFX_PROF_OAK_HNS, QUEST_SPRITE_OBJECT },
+    [OAK_STEP_WAIT + 2]   = { sText_OakWait, sText_PalletTown, OBJ_EVENT_GFX_PROF_OAK_HNS, QUEST_SPRITE_OBJECT },
+    [OAK_STEP_REWARD + 0] = { NULL,          sText_PalletTown, SPECIES_BULBASAUR,          QUEST_SPRITE_MON },
+    [OAK_STEP_REWARD + 1] = { NULL,          sText_PalletTown, SPECIES_SQUIRTLE,           QUEST_SPRITE_MON },
+    [OAK_STEP_REWARD + 2] = { NULL,          sText_PalletTown, SPECIES_CHARMANDER,         QUEST_SPRITE_MON },
+};
+
+static const struct QuestStep sOakDone = { sText_OakDone, sText_PalletTown, OBJ_EVENT_GFX_PROF_OAK_HNS, QUEST_SPRITE_OBJECT };
+
+static void GetOakProgress(struct QuestProgress *progress)
+{
+    switch (Oak_GetState())
+    {
+    case OAK_STATE_WAITING:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = OAK_STEP_WAIT + Oak_GetPart();
+        break;
+    case OAK_STATE_READY:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = OAK_STEP_REWARD + Oak_GetPart();
+        break;
+    case OAK_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static void BufferOakText(void)
+{
+    u32 won = Oak_GetChallengesWon();
+    u32 needed = Oak_GetChallengesNeeded(Oak_GetPart());
+
+    ConvertIntToDecimalStringN(gStringVar1, won < needed ? needed - won : 0, STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- F: The Johto Pokédex ----
+//
+// Open once the player has the Pokédex and is back at the lab (side_quests.c).
+// One waiting step ({STR_VAR_1} caught, {STR_VAR_3} the next goal), then a
+// reward step per prize, its picture the item Elm hands over.
+
+static const u8 sText_JohtoDexName[] = _("The Johto Pokédex");
+static const u8 sText_JohtoDexWait[] = _("Caught in the Johto Pokédex:\n{STR_VAR_1}/{STR_VAR_3}. Then go see Prof. Elm.");
+static const u8 sText_JohtoDexDone[] = _("Every species that lives in Johto\nis in your Pokédex.");
+static const u8 sText_NewBarkTown[] = _("New Bark Town");
+
+#define JOHTO_DEX_BOOK_WAIT   0
+#define JOHTO_DEX_BOOK_REWARD 1 // + the step, 0-5
+
+static const struct QuestStep sJohtoDexBookSteps[] =
+{
+    [JOHTO_DEX_BOOK_WAIT]       = { sText_JohtoDexWait, sText_NewBarkTown, OBJ_EVENT_GFX_ELM_HNS, QUEST_SPRITE_OBJECT },
+    [JOHTO_DEX_BOOK_REWARD + 0] = { NULL, sText_NewBarkTown, ITEM_ULTRA_BALL,   QUEST_SPRITE_ITEM },
+    [JOHTO_DEX_BOOK_REWARD + 1] = { NULL, sText_NewBarkTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [JOHTO_DEX_BOOK_REWARD + 2] = { NULL, sText_NewBarkTown, ITEM_EXP_CANDY_XL, QUEST_SPRITE_ITEM },
+    [JOHTO_DEX_BOOK_REWARD + 3] = { NULL, sText_NewBarkTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [JOHTO_DEX_BOOK_REWARD + 4] = { NULL, sText_NewBarkTown, ITEM_RARE_CANDY,   QUEST_SPRITE_ITEM },
+    [JOHTO_DEX_BOOK_REWARD + 5] = { NULL, sText_NewBarkTown, ITEM_SHINY_CHARM,  QUEST_SPRITE_ITEM },
+};
+STATIC_ASSERT(NELEMS(sJohtoDexBookSteps) == JOHTO_DEX_BOOK_REWARD + JOHTO_DEX_STEP_COUNT, JohtoDexBookStepsMatchPrizes);
+
+static const struct QuestStep sJohtoDexBookDone = { sText_JohtoDexDone, sText_NewBarkTown, ITEM_SHINY_CHARM, QUEST_SPRITE_ITEM };
+
+static void GetJohtoDexProgress(struct QuestProgress *progress)
+{
+    switch (JohtoDex_GetState())
+    {
+    case JOHTO_DEX_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = JOHTO_DEX_BOOK_WAIT;
+        break;
+    case JOHTO_DEX_STATE_REWARD:
+    case JOHTO_DEX_STATE_CHARM:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = JOHTO_DEX_BOOK_REWARD + JohtoDex_GetStepsGiven();
+        break;
+    case JOHTO_DEX_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static void BufferJohtoDexText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, JohtoDex_GetCaught(), STR_CONV_MODE_LEFT_ALIGN, 3);
+    ConvertIntToDecimalStringN(gStringVar3, JohtoDex_GetGoal(), STR_CONV_MODE_LEFT_ALIGN, 3);
+}
+
+// ---- G: Type Collector ----
+//
+// Open once the aide has explained the research. A subquest per type, done
+// at five caught species (the prize may still be waiting): the order is
+// sTypeCollectorTypes' (side_quests.c), the picture the type's held item.
+
+static const u8 sText_TypeCollectorName[] = _("Type Collector");
+static const u8 sText_TypeCollectorWait[] = _("Types with five caught: {STR_VAR_1}\nof 18. Show the aide your Pokédex.");
+static const u8 sText_TypeCollectorDone[] = _("Five Pokémon of every type are in\nyour Pokédex. Research complete!");
+static const u8 sText_TypeCollectorTypeDesc[] = _("Five Pokémon of this type are\nin your Pokédex.");
+
+#define TYPE_COLLECTOR_BOOK_WAIT  0
+#define TYPE_COLLECTOR_BOOK_TYPE  1 // a type's Bottle Cap
+#define TYPE_COLLECTOR_BOOK_FINAL 2 // the Gold Bottle Caps
+
+static const struct QuestStep sTypeCollectorSteps[] =
+{
+    [TYPE_COLLECTOR_BOOK_WAIT]  = { sText_TypeCollectorWait, sText_NewBarkTown, OBJ_EVENT_GFX_SUPER_NERD_HNS, QUEST_SPRITE_OBJECT },
+    [TYPE_COLLECTOR_BOOK_TYPE]  = { NULL, sText_NewBarkTown, ITEM_BOTTLE_CAP,      QUEST_SPRITE_ITEM },
+    [TYPE_COLLECTOR_BOOK_FINAL] = { NULL, sText_NewBarkTown, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+};
+
+static const struct QuestStep sTypeCollectorDone = { sText_TypeCollectorDone, sText_NewBarkTown, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM };
+
+static const u8 sText_TypeNormal[]   = _("Normal");
+static const u8 sText_TypeFighting[] = _("Fighting");
+static const u8 sText_TypeFlying[]   = _("Flying");
+static const u8 sText_TypePoison[]   = _("Poison");
+static const u8 sText_TypeGround[]   = _("Ground");
+static const u8 sText_TypeRock[]     = _("Rock");
+static const u8 sText_TypeBug[]      = _("Bug");
+static const u8 sText_TypeGhost[]    = _("Ghost");
+static const u8 sText_TypeSteel[]    = _("Steel");
+static const u8 sText_TypeFire[]     = _("Fire");
+static const u8 sText_TypeWater[]    = _("Water");
+static const u8 sText_TypeGrass[]    = _("Grass");
+static const u8 sText_TypeElectric[] = _("Electric");
+static const u8 sText_TypePsychic[]  = _("Psychic");
+static const u8 sText_TypeIce[]      = _("Ice");
+static const u8 sText_TypeDragon[]   = _("Dragon");
+static const u8 sText_TypeDark[]     = _("Dark");
+static const u8 sText_TypeFairy[]    = _("Fairy");
+
+#define TYPE_SUBQUEST(name, item) { sText_Type##name, sText_TypeCollectorTypeDesc, sText_NewBarkTown, item, QUEST_SPRITE_ITEM, sText_Done }
+// Same order as sTypeCollectorTypes (side_quests.c): kept in step by hand.
+static const struct QuestSubquestInfo sTypeCollectorSubquests[TYPE_COLLECTOR_TYPE_COUNT] =
+{
+    TYPE_SUBQUEST(Normal,   ITEM_SILK_SCARF),
+    TYPE_SUBQUEST(Fighting, ITEM_BLACK_BELT),
+    TYPE_SUBQUEST(Flying,   ITEM_SHARP_BEAK),
+    TYPE_SUBQUEST(Poison,   ITEM_POISON_BARB),
+    TYPE_SUBQUEST(Ground,   ITEM_SOFT_SAND),
+    TYPE_SUBQUEST(Rock,     ITEM_HARD_STONE),
+    TYPE_SUBQUEST(Bug,      ITEM_SILVER_POWDER),
+    TYPE_SUBQUEST(Ghost,    ITEM_SPELL_TAG),
+    TYPE_SUBQUEST(Steel,    ITEM_METAL_COAT),
+    TYPE_SUBQUEST(Fire,     ITEM_CHARCOAL),
+    TYPE_SUBQUEST(Water,    ITEM_MYSTIC_WATER),
+    TYPE_SUBQUEST(Grass,    ITEM_MIRACLE_SEED),
+    TYPE_SUBQUEST(Electric, ITEM_MAGNET),
+    TYPE_SUBQUEST(Psychic,  ITEM_TWISTED_SPOON),
+    TYPE_SUBQUEST(Ice,      ITEM_NEVER_MELT_ICE),
+    TYPE_SUBQUEST(Dragon,   ITEM_DRAGON_FANG),
+    TYPE_SUBQUEST(Dark,     ITEM_BLACK_GLASSES),
+    TYPE_SUBQUEST(Fairy,    ITEM_FAIRY_FEATHER),
+};
+
+static void GetTypeCollectorProgress(struct QuestProgress *progress)
+{
+    switch (TypeCollector_GetState())
+    {
+    case TYPE_COLLECTOR_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = TYPE_COLLECTOR_BOOK_WAIT;
+        break;
+    case TYPE_COLLECTOR_STATE_REWARD:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = TYPE_COLLECTOR_BOOK_TYPE;
+        break;
+    case TYPE_COLLECTOR_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = TYPE_COLLECTOR_BOOK_FINAL;
+        break;
+    case TYPE_COLLECTOR_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static bool32 IsTypeCollectorTypeDone(u32 subquest)
+{
+    u8 counts[TYPE_COLLECTOR_TYPE_COUNT];
+
+    if (subquest >= TYPE_COLLECTOR_TYPE_COUNT)
+        return FALSE;
+    TypeCollector_CountCaught(counts);
+    return counts[subquest] >= TYPE_COLLECTOR_GOAL;
+}
+
+static void BufferTypeCollectorText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, TypeCollector_CountTypesDone(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// ---- E: Kurt's Balls ----
+//
+// Open once the player says yes to Kurt (side_quests.c). A waiting step
+// ({STR_VAR_1} Balls done), then one reward step per prize, its picture the
+// item Kurt hands over (before the randomizer: giveitem randomizes it, as for
+// every quest prize). A subquest per Ball, in sKurtBalls' order.
+
+static const u8 sText_KurtBallsName[] = _("Kurt's Balls");
+static const u8 sText_KurtBallsWait[] = _("Catch a Pokémon with each of Kurt's\nBalls: {STR_VAR_1}/7 so far.");
+static const u8 sText_KurtBallsDone[] = _("Every one of Kurt's Balls has\nproved itself in the field.");
+static const u8 sText_KurtBallsBallDesc[] = _("A Pokémon caught with this\nBall of Kurt's.");
+static const u8 sText_AzaleaTown[] = _("Azalea Town");
+
+#define KURT_BALLS_BOOK_WAIT   0
+#define KURT_BALLS_BOOK_REWARD 1 // + the prize, 0-6
+
+static const struct QuestStep sKurtBallsSteps[] =
+{
+    [KURT_BALLS_BOOK_WAIT]       = { sText_KurtBallsWait, sText_AzaleaTown, OBJ_EVENT_GFX_KURT_HNS, QUEST_SPRITE_OBJECT },
+    [KURT_BALLS_BOOK_REWARD + 0] = { NULL, sText_AzaleaTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 1] = { NULL, sText_AzaleaTown, ITEM_QUICK_BALL,   QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 2] = { NULL, sText_AzaleaTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 3] = { NULL, sText_AzaleaTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 4] = { NULL, sText_AzaleaTown, ITEM_PREMIER_BALL, QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 5] = { NULL, sText_AzaleaTown, ITEM_BOTTLE_CAP,   QUEST_SPRITE_ITEM },
+    [KURT_BALLS_BOOK_REWARD + 6] = { NULL, sText_AzaleaTown, ITEM_DREAM_BALL,   QUEST_SPRITE_ITEM },
+};
+STATIC_ASSERT(NELEMS(sKurtBallsSteps) == KURT_BALLS_BOOK_REWARD + KURT_BALL_COUNT, KurtBallsStepsMatchPrizes);
+
+static const struct QuestStep sKurtBallsDoneStep = { sText_KurtBallsDone, sText_AzaleaTown, ITEM_DREAM_BALL, QUEST_SPRITE_ITEM };
+
+static const u8 sText_KurtBallLove[]   = _("Love Ball");
+static const u8 sText_KurtBallLure[]   = _("Lure Ball");
+static const u8 sText_KurtBallFriend[] = _("Friend Ball");
+static const u8 sText_KurtBallHeavy[]  = _("Heavy Ball");
+static const u8 sText_KurtBallMoon[]   = _("Moon Ball");
+static const u8 sText_KurtBallFast[]   = _("Fast Ball");
+static const u8 sText_KurtBallLevel[]  = _("Level Ball");
+
+#define KURT_BALL_SUBQUEST(name, item) { sText_KurtBall##name, sText_KurtBallsBallDesc, sText_AzaleaTown, item, QUEST_SPRITE_ITEM, sText_Done }
+// Same order as sKurtBalls (side_quests.c): kept in step by hand.
+static const struct QuestSubquestInfo sKurtBallsSubquests[KURT_BALL_COUNT] =
+{
+    KURT_BALL_SUBQUEST(Love,   ITEM_LOVE_BALL),
+    KURT_BALL_SUBQUEST(Lure,   ITEM_LURE_BALL),
+    KURT_BALL_SUBQUEST(Friend, ITEM_FRIEND_BALL),
+    KURT_BALL_SUBQUEST(Heavy,  ITEM_HEAVY_BALL),
+    KURT_BALL_SUBQUEST(Moon,   ITEM_MOON_BALL),
+    KURT_BALL_SUBQUEST(Fast,   ITEM_FAST_BALL),
+    KURT_BALL_SUBQUEST(Level,  ITEM_LEVEL_BALL),
+};
+
+static void GetKurtBallsProgress(struct QuestProgress *progress)
+{
+    switch (KurtBalls_GetState())
+    {
+    case KURT_BALLS_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = KURT_BALLS_BOOK_WAIT;
+        break;
+    case KURT_BALLS_STATE_REWARD:
+    case KURT_BALLS_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = KURT_BALLS_BOOK_REWARD + KurtBalls_GetStepsGiven();
+        break;
+    case KURT_BALLS_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static bool32 IsKurtBallDone(u32 subquest)
+{
+    return KurtBalls_IsBallDone(subquest);
+}
+
+static void BufferKurtBallsText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, KurtBalls_CountDone(), STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- H: Unown Report ----
+//
+// Open once the scientist has explained the survey (side_quests.c). One
+// waiting step ({STR_VAR_1} letters caught, {STR_VAR_3} the next goal), then a
+// reward step per prize (its picture the item before the randomizer).
+
+static const u8 sText_UnownReportName[] = _("Unown Report");
+static const u8 sText_UnownReportWait[] = _("Unown forms caught: {STR_VAR_1}/{STR_VAR_3}.\nReport to the lab in the Ruins.");
+static const u8 sText_UnownReportDone[] = _("Every Unown form is catalogued.\nThe lab thanks you!");
+static const u8 sText_RuinsOfAlph[] = _("Ruins of Alph");
+
+#define UNOWN_REPORT_BOOK_WAIT   0
+#define UNOWN_REPORT_BOOK_REWARD 1 // + the prize, 0-3
+
+static const struct QuestStep sUnownReportSteps[] =
+{
+    [UNOWN_REPORT_BOOK_WAIT]       = { sText_UnownReportWait, sText_RuinsOfAlph, OBJ_EVENT_GFX_SCIENTIST_M_HNS, QUEST_SPRITE_OBJECT },
+    [UNOWN_REPORT_BOOK_REWARD + 0] = { NULL, sText_RuinsOfAlph, ITEM_BOTTLE_CAP,      QUEST_SPRITE_ITEM },
+    [UNOWN_REPORT_BOOK_REWARD + 1] = { NULL, sText_RuinsOfAlph, ITEM_BOTTLE_CAP,      QUEST_SPRITE_ITEM },
+    [UNOWN_REPORT_BOOK_REWARD + 2] = { NULL, sText_RuinsOfAlph, ITEM_BOTTLE_CAP,      QUEST_SPRITE_ITEM },
+    [UNOWN_REPORT_BOOK_REWARD + 3] = { NULL, sText_RuinsOfAlph, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+};
+STATIC_ASSERT(NELEMS(sUnownReportSteps) == UNOWN_REPORT_BOOK_REWARD + UNOWN_REPORT_STEP_COUNT, UnownReportStepsMatchPrizes);
+
+static const struct QuestStep sUnownReportDoneStep = { sText_UnownReportDone, sText_RuinsOfAlph, ITEM_CHOICE_SCARF, QUEST_SPRITE_ITEM };
+
+static void GetUnownReportProgress(struct QuestProgress *progress)
+{
+    switch (UnownReport_GetState())
+    {
+    case UNOWN_REPORT_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = UNOWN_REPORT_BOOK_WAIT;
+        break;
+    case UNOWN_REPORT_STATE_REWARD:
+    case UNOWN_REPORT_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = UNOWN_REPORT_BOOK_REWARD + UnownReport_GetStepsGiven();
+        break;
+    case UNOWN_REPORT_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static void BufferUnownReportText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, SideQuests_CountUnownLetters(), STR_CONV_MODE_LEFT_ALIGN, 2);
+    ConvertIntToDecimalStringN(gStringVar3, UnownReport_GetGoal(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// ---- I: Egg Survey ----
+//
+// Open once the grandson has explained the survey (side_quests.c). One waiting
+// step ({STR_VAR_1} Eggs to go), then a reward step per prize.
+
+static const u8 sText_EggSurveyName[] = _("Egg Survey");
+static const u8 sText_EggSurveyWait[] = _("Eggs still to hatch: {STR_VAR_1}.\nShow the Day Care your data.");
+static const u8 sText_EggSurveyDone[] = _("The Egg data is with Prof. Elm.\nThe League thanks you!");
+static const u8 sText_DayCare[] = _("Day Care");
+
+#define EGG_SURVEY_BOOK_WAIT   0
+#define EGG_SURVEY_BOOK_REWARD 1 // + the prize, 0-4
+
+static const struct QuestStep sEggSurveySteps[] =
+{
+    [EGG_SURVEY_BOOK_WAIT]       = { sText_EggSurveyWait, sText_DayCare, OBJ_EVENT_GFX_YOUNGSTER_HNS, QUEST_SPRITE_OBJECT },
+    [EGG_SURVEY_BOOK_REWARD + 0] = { NULL, sText_DayCare, ITEM_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+    [EGG_SURVEY_BOOK_REWARD + 1] = { NULL, sText_DayCare, ITEM_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+    [EGG_SURVEY_BOOK_REWARD + 2] = { NULL, sText_DayCare, ITEM_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+    [EGG_SURVEY_BOOK_REWARD + 3] = { NULL, sText_DayCare, ITEM_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+    [EGG_SURVEY_BOOK_REWARD + 4] = { NULL, sText_DayCare, ITEM_OVAL_CHARM, QUEST_SPRITE_ITEM },
+};
+STATIC_ASSERT(NELEMS(sEggSurveySteps) == EGG_SURVEY_BOOK_REWARD + EGG_SURVEY_STEP_COUNT, EggSurveyStepsMatchPrizes);
+
+static const struct QuestStep sEggSurveyDoneStep = { sText_EggSurveyDone, sText_DayCare, ITEM_OVAL_CHARM, QUEST_SPRITE_ITEM };
+
+static void GetEggSurveyProgress(struct QuestProgress *progress)
+{
+    switch (EggSurvey_GetState())
+    {
+    case EGG_SURVEY_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = EGG_SURVEY_BOOK_WAIT;
+        break;
+    case EGG_SURVEY_STATE_REWARD:
+    case EGG_SURVEY_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = EGG_SURVEY_BOOK_REWARD + EggSurvey_GetStepsGiven();
+        break;
+    case EGG_SURVEY_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static void BufferEggSurveyText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, EGG_SURVEY_GOAL - EggSurvey_GetCount(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// ---- M: Safari Challenge ----
+//
+// Open once the warden has set the challenge. One waiting step ({STR_VAR_1}
+// Pokémon caught), one reward step, and a subquest per Pokémon.
+
+static const u8 sText_SafariName[] = _("Safari Challenge");
+static const u8 sText_SafariWait[] = _("Pokémon caught: {STR_VAR_1}/4.\nFind them all in the Safari Zone.");
+static const u8 sText_SafariDone[] = _("All four Pokémon caught.\nUntil the next challenge!");
+static const u8 sText_SafariZone[] = _("Safari Zone");
+static const u8 sText_SafariBeldum[] = _("Beldum");
+static const u8 sText_SafariCastform[] = _("Castform");
+static const u8 sText_SafariBagon[] = _("Bagon");
+static const u8 sText_SafariAbsol[] = _("Absol");
+static const u8 sText_SafariBeldumDesc[] = _("Catch it on the Safari's beach.");
+static const u8 sText_SafariCastformDesc[] = _("Catch it in the Safari's brush.");
+static const u8 sText_SafariBagonDesc[] = _("Catch it in the Safari's cave.");
+static const u8 sText_SafariAbsolDesc[] = _("Catch it on the Safari's mountain.");
+
+#define SAFARI_BOOK_WAIT   0
+#define SAFARI_BOOK_REWARD 1
+
+static const struct QuestStep sSafariSteps[] =
+{
+    [SAFARI_BOOK_WAIT]   = { sText_SafariWait, sText_SafariZone, OBJ_EVENT_GFX_WORKER_M_HNS, QUEST_SPRITE_OBJECT },
+    [SAFARI_BOOK_REWARD] = { NULL, sText_SafariZone, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM },
+};
+
+static const struct QuestStep sSafariDoneStep = { sText_SafariDone, sText_SafariZone, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM };
+
+// In the order of sSafariTargets (side_quests.c).
+static const struct QuestSubquestInfo sSafariSubquests[SAFARI_TARGET_COUNT] =
+{
+    { sText_SafariBeldum,   sText_SafariBeldumDesc,   sText_SafariZone, SPECIES_BELDUM,   QUEST_SPRITE_MON, sText_Done },
+    { sText_SafariCastform, sText_SafariCastformDesc, sText_SafariZone, SPECIES_CASTFORM, QUEST_SPRITE_MON, sText_Done },
+    { sText_SafariBagon,    sText_SafariBagonDesc,    sText_SafariZone, SPECIES_BAGON,    QUEST_SPRITE_MON, sText_Done },
+    { sText_SafariAbsol,    sText_SafariAbsolDesc,    sText_SafariZone, SPECIES_ABSOL,    QUEST_SPRITE_MON, sText_Done },
+};
+
+static void GetSafariProgress(struct QuestProgress *progress)
+{
+    switch (SafariWarden_GetState())
+    {
+    case SAFARI_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = SAFARI_BOOK_WAIT;
+        break;
+    case SAFARI_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = SAFARI_BOOK_REWARD;
+        break;
+    case SAFARI_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static bool32 IsSafariTargetDone(u32 subquest)
+{
+    return SafariWarden_IsTargetDone(subquest);
+}
+
+static void BufferSafariText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, SafariWarden_CountDone(), STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- L: DexNav Census ----
+//
+// Open once Al has been talked to (the Pokédex and Elm's lab being done).
+// A subquest per route 29-46, done when every wild species the DexNav lists
+// there is caught; one waiting step (prizes collected so far) and one reward
+// step for prizes still to collect.
+
+static const u8 sText_CensusName[] = _("DexNav Census");
+static const u8 sText_CensusWait[] = _("Prizes collected: {STR_VAR_1}/18.\nCatch every wild POKéMON of each route.");
+static const u8 sText_CensusDone[] = _("Every route is surveyed.\nAL thanks you for your help!");
+static const u8 sText_CensusNewBark[] = _("New Bark Town");
+static const u8 sText_CensusRouteDesc[] = _("Catch every wild POKéMON here,\nin the grass and on the water.");
+
+#define CENSUS_BOOK_WAIT   0
+#define CENSUS_BOOK_REWARD 1
+
+static const struct QuestStep sCensusSteps[] =
+{
+    [CENSUS_BOOK_WAIT]   = { sText_CensusWait, sText_CensusNewBark, OBJ_EVENT_GFX_SCIENTIST_M_HNS, QUEST_SPRITE_OBJECT },
+    [CENSUS_BOOK_REWARD] = { NULL, sText_CensusNewBark, ITEM_EXP_CANDY_XL, QUEST_SPRITE_ITEM },
+};
+
+static const struct QuestStep sCensusDoneStep = { sText_CensusDone, sText_CensusNewBark, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM };
+
+// In route order (sCensusMaps, side_quests.c); the picture is the Exp. Candy
+// of that route's prize (Census_GetCandy: size = index / 4).
+#define CENSUS_ROUTE(n, candy) { sText_CensusRoute##n, sText_CensusRouteDesc, sText_CensusRoute##n, candy, QUEST_SPRITE_ITEM, sText_Done }
+#define CENSUS_ROUTE_TEXT(n) static const u8 sText_CensusRoute##n[] = _("Route " #n)
+CENSUS_ROUTE_TEXT(29); CENSUS_ROUTE_TEXT(30); CENSUS_ROUTE_TEXT(31); CENSUS_ROUTE_TEXT(32);
+CENSUS_ROUTE_TEXT(33); CENSUS_ROUTE_TEXT(34); CENSUS_ROUTE_TEXT(35); CENSUS_ROUTE_TEXT(36);
+CENSUS_ROUTE_TEXT(37); CENSUS_ROUTE_TEXT(38); CENSUS_ROUTE_TEXT(39); CENSUS_ROUTE_TEXT(40);
+CENSUS_ROUTE_TEXT(41); CENSUS_ROUTE_TEXT(42); CENSUS_ROUTE_TEXT(43); CENSUS_ROUTE_TEXT(44);
+CENSUS_ROUTE_TEXT(45); CENSUS_ROUTE_TEXT(46);
+
+static const struct QuestSubquestInfo sCensusSubquests[CENSUS_ROUTE_COUNT] =
+{
+    CENSUS_ROUTE(29, ITEM_EXP_CANDY_XS), CENSUS_ROUTE(30, ITEM_EXP_CANDY_XS),
+    CENSUS_ROUTE(31, ITEM_EXP_CANDY_XS), CENSUS_ROUTE(32, ITEM_EXP_CANDY_XS),
+    CENSUS_ROUTE(33, ITEM_EXP_CANDY_S),  CENSUS_ROUTE(34, ITEM_EXP_CANDY_S),
+    CENSUS_ROUTE(35, ITEM_EXP_CANDY_S),  CENSUS_ROUTE(36, ITEM_EXP_CANDY_S),
+    CENSUS_ROUTE(37, ITEM_EXP_CANDY_M),  CENSUS_ROUTE(38, ITEM_EXP_CANDY_M),
+    CENSUS_ROUTE(39, ITEM_EXP_CANDY_M),  CENSUS_ROUTE(40, ITEM_EXP_CANDY_M),
+    CENSUS_ROUTE(41, ITEM_EXP_CANDY_L),  CENSUS_ROUTE(42, ITEM_EXP_CANDY_L),
+    CENSUS_ROUTE(43, ITEM_EXP_CANDY_L),  CENSUS_ROUTE(44, ITEM_EXP_CANDY_L),
+    CENSUS_ROUTE(45, ITEM_EXP_CANDY_XL), CENSUS_ROUTE(46, ITEM_EXP_CANDY_XL),
+};
+
+static void GetCensusProgress(struct QuestProgress *progress)
+{
+    switch (Census_GetState())
+    {
+    case CENSUS_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = CENSUS_BOOK_WAIT;
+        break;
+    case CENSUS_STATE_REWARD:
+    case CENSUS_STATE_REWARDS:
+    case CENSUS_STATE_FINAL:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = CENSUS_BOOK_REWARD;
+        break;
+    case CENSUS_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    case CENSUS_STATE_RANDOM:
+        // Wild randomizer without MAP BASED: open only if taken on before.
+        progress->state = FlagGet(FLAG_SQ_CENSUS_ACCEPTED) ? QUEST_STATE_ACTIVE : QUEST_STATE_LOCKED;
+        progress->step = CENSUS_BOOK_WAIT;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static bool32 IsCensusRouteDone(u32 subquest)
+{
+    return Census_IsRouteDone(subquest);
+}
+
+static void BufferCensusText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, Census_CountCollected(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// ---- K: Ace Trainers ----
+//
+// Open once Cody or Cara has been talked to and the challenge taken on. A
+// subquest per route with trainers (38, AceTrainers_* order: Johto, then
+// Kanto), done when every trainer there is beaten; the picture is the
+// route's prize. One waiting step and one reward step.
+
+static const u8 sText_AceName[] = _("The strongest of all");
+static const u8 sText_AceWait[] = _("Prizes: {STR_VAR_3}/38. TRAINERS left: {STR_VAR_1}.\nBeat every TRAINER on every route.");
+static const u8 sText_AceReward[] = _("A prize is waiting for you\nin Cherrygrove City!");
+static const u8 sText_AceRewardKanto[] = _("A prize is waiting for you in\nCherrygrove or Vermilion City!");
+static const u8 sText_AceDone[] = _("Every TRAINER is beaten.\nYou are the strongest of all!");
+static const u8 sText_AceCherrygrove[] = _("Cherrygrove City");
+static const u8 sText_AceRouteDesc[] = _("Beat every TRAINER\non this route.");
+
+#define ACE_BOOK_WAIT         0
+#define ACE_BOOK_REWARD       1
+#define ACE_BOOK_REWARD_KANTO 2 // Vermilion named only once visited (user 30/11)
+
+static const struct QuestStep sAceSteps[] =
+{
+    [ACE_BOOK_WAIT]         = { sText_AceWait, sText_AceCherrygrove, OBJ_EVENT_GFX_COOLTRAINER_M_HNS, QUEST_SPRITE_OBJECT },
+    [ACE_BOOK_REWARD]       = { sText_AceReward, sText_AceCherrygrove, OBJ_EVENT_GFX_COOLTRAINER_M_HNS, QUEST_SPRITE_OBJECT },
+    [ACE_BOOK_REWARD_KANTO] = { sText_AceRewardKanto, sText_AceCherrygrove, OBJ_EVENT_GFX_COOLTRAINER_F_HNS, QUEST_SPRITE_OBJECT },
+};
+
+static const struct QuestStep sAceDoneStep = { sText_AceDone, sText_AceCherrygrove, ITEM_GOLD_BOTTLE_CAP, QUEST_SPRITE_ITEM };
+
+// In AceTrainers_* route order (tools/gen_ace_trainer_routes.py); the item is
+// that route's prize: kept in step with sAcePrizes (side_quests.c) by hand.
+#define ACE_ROUTE(n, item) { sText_AceRoute##n, sText_AceRouteDesc, sText_AceRoute##n, item, QUEST_SPRITE_ITEM, sText_Done }
+#define ACE_ROUTE_TEXT(n) static const u8 sText_AceRoute##n[] = _("Route " #n)
+ACE_ROUTE_TEXT(26); ACE_ROUTE_TEXT(27); ACE_ROUTE_TEXT(30); ACE_ROUTE_TEXT(31); ACE_ROUTE_TEXT(32); ACE_ROUTE_TEXT(33);
+ACE_ROUTE_TEXT(34); ACE_ROUTE_TEXT(35); ACE_ROUTE_TEXT(36); ACE_ROUTE_TEXT(37); ACE_ROUTE_TEXT(38); ACE_ROUTE_TEXT(39);
+ACE_ROUTE_TEXT(40); ACE_ROUTE_TEXT(41); ACE_ROUTE_TEXT(42); ACE_ROUTE_TEXT(43); ACE_ROUTE_TEXT(44); ACE_ROUTE_TEXT(45);
+ACE_ROUTE_TEXT(46); ACE_ROUTE_TEXT(47); ACE_ROUTE_TEXT(1); ACE_ROUTE_TEXT(3); ACE_ROUTE_TEXT(4); ACE_ROUTE_TEXT(6);
+ACE_ROUTE_TEXT(8); ACE_ROUTE_TEXT(9); ACE_ROUTE_TEXT(10); ACE_ROUTE_TEXT(11); ACE_ROUTE_TEXT(12); ACE_ROUTE_TEXT(13);
+ACE_ROUTE_TEXT(14); ACE_ROUTE_TEXT(15); ACE_ROUTE_TEXT(17); ACE_ROUTE_TEXT(18); ACE_ROUTE_TEXT(19); ACE_ROUTE_TEXT(20);
+ACE_ROUTE_TEXT(21); ACE_ROUTE_TEXT(25);
+
+static const struct QuestSubquestInfo sAceSubquests[ACE_ROUTE_COUNT] =
+{
+    ACE_ROUTE(26, ITEM_TERRAIN_EXTENDER), ACE_ROUTE(27, ITEM_PUNCHING_GLOVE),
+    ACE_ROUTE(30, ITEM_MUSCLE_BAND), ACE_ROUTE(31, ITEM_WIDE_LENS),
+    ACE_ROUTE(32, ITEM_METRONOME), ACE_ROUTE(33, ITEM_BINDING_BAND),
+    ACE_ROUTE(34, ITEM_SHED_SHELL), ACE_ROUTE(35, ITEM_POWER_HERB),
+    ACE_ROUTE(36, ITEM_FLAME_ORB), ACE_ROUTE(37, ITEM_TOXIC_ORB),
+    ACE_ROUTE(38, ITEM_AIR_BALLOON), ACE_ROUTE(39, ITEM_RED_CARD),
+    ACE_ROUTE(40, ITEM_EJECT_BUTTON), ACE_ROUTE(41, ITEM_EJECT_PACK),
+    ACE_ROUTE(42, ITEM_SAFETY_GOGGLES), ACE_ROUTE(43, ITEM_PROTECTIVE_PADS),
+    ACE_ROUTE(44, ITEM_UTILITY_UMBRELLA), ACE_ROUTE(45, ITEM_THROAT_SPRAY),
+    ACE_ROUTE(46, ITEM_BLUNDER_POLICY), ACE_ROUTE(47, ITEM_ROOM_SERVICE),
+    ACE_ROUTE(1, ITEM_COVERT_CLOAK), ACE_ROUTE(3, ITEM_ABILITY_SHIELD),
+    ACE_ROUTE(4, ITEM_BOOSTER_ENERGY), ACE_ROUTE(6, ITEM_HEAVY_DUTY_BOOTS),
+    ACE_ROUTE(8, ITEM_ROCKY_HELMET), ACE_ROUTE(9, ITEM_WEAKNESS_POLICY),
+    ACE_ROUTE(10, ITEM_LEFTOVERS), ACE_ROUTE(11, ITEM_LIFE_ORB),
+    ACE_ROUTE(12, ITEM_CHOICE_SPECS), ACE_ROUTE(13, ITEM_CHOICE_SCARF),
+    ACE_ROUTE(14, ITEM_FOCUS_SASH), ACE_ROUTE(15, ITEM_EXPERT_BELT),
+    ACE_ROUTE(17, ITEM_LIGHT_CLAY), ACE_ROUTE(18, ITEM_BLACK_SLUDGE),
+    ACE_ROUTE(19, ITEM_ASSAULT_VEST), ACE_ROUTE(20, ITEM_EVIOLITE),
+    ACE_ROUTE(21, ITEM_CHOICE_BAND), ACE_ROUTE(25, ITEM_LOADED_DICE),
+};
+
+static void GetAceProgress(struct QuestProgress *progress)
+{
+    switch (AceTrainers_GetState())
+    {
+    case ACE_STATE_ACTIVE:
+        progress->state = QUEST_STATE_ACTIVE;
+        progress->step = ACE_BOOK_WAIT;
+        break;
+    case ACE_STATE_REWARD:
+        progress->state = QUEST_STATE_REWARD;
+        progress->step = FlagGet(FLAG_VISITED_VERMILION_CITY) ? ACE_BOOK_REWARD_KANTO : ACE_BOOK_REWARD;
+        break;
+    case ACE_STATE_DONE:
+        progress->state = QUEST_STATE_COMPLETED;
+        break;
+    default:
+        progress->state = QUEST_STATE_LOCKED;
+        break;
+    }
+}
+
+static bool32 IsAceRouteDone(u32 subquest)
+{
+    return AceTrainers_IsRouteDone(subquest);
+}
+
+static void BufferAceText(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, AceTrainers_CountTrainersLeft(), STR_CONV_MODE_LEFT_ALIGN, 3);
+    ConvertIntToDecimalStringN(gStringVar3, AceTrainers_CountCollected(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
 // ---- SINJOH PLATES ----
 //
-// Hidden until the ITEM_AZURE_FLUTE has been found 
-//
-
-
-
-
-
-
-
-
-
-
-
-
-
+// Hidden until the ITEM_AZURE_FLUTE has been found
 
 
 // Throwaway quests for looking at the screen; see QUEST_BOOK_TEST_QUESTS.
@@ -618,6 +1464,158 @@ static const struct QuestInfo sQuests[QUEST_COUNT] =
         .steps = sRedsSteps,
         .done = &sRedsDone,
         .subquestInfo = sRedsSubquests,
+    },
+    [QUEST_THROW_MASTER] =
+    {
+        .name = sText_ThrowMasterName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sThrowMasterSteps),
+        .getProgress = GetThrowMasterProgress,
+        .numSubquests = NELEMS(sThrowMasterSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsThrowMasterTaskDone,
+        .steps = sThrowMasterSteps,
+        .done = &sThrowMasterDone,
+        .subquestInfo = sThrowMasterSubquests,
+        .bufferText = BufferThrowMasterText,
+    },
+    [QUEST_NINJA] =
+    {
+        .name = sText_NinjaName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sNinjaSteps),
+        .getProgress = GetNinjaProgress,
+        .steps = sNinjaSteps,
+        .done = &sNinjaDone,
+        .bufferText = BufferNinjaText,
+    },
+    [QUEST_EEVEE] =
+    {
+        .name = sText_EeveeName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sEeveeSteps),
+        .getProgress = GetEeveeProgress,
+        .steps = sEeveeSteps,
+        .done = &sEeveeDone,
+    },
+    [QUEST_OAK_STARTERS] =
+    {
+        .name = sText_OakName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sOakSteps),
+        .getProgress = GetOakProgress,
+        .steps = sOakSteps,
+        .done = &sOakDone,
+        .bufferText = BufferOakText,
+    },
+    [QUEST_HYPER] =
+    {
+        .name = sText_HyperName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sHyperSteps),
+        .getProgress = GetHyperProgress,
+        .steps = sHyperSteps,
+        .done = &sHyperDone,
+    },
+    [QUEST_JOHTO_DEX] =
+    {
+        .name = sText_JohtoDexName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sJohtoDexBookSteps),
+        .getProgress = GetJohtoDexProgress,
+        .steps = sJohtoDexBookSteps,
+        .done = &sJohtoDexBookDone,
+        .bufferText = BufferJohtoDexText,
+    },
+    [QUEST_TYPE_COLLECTOR] =
+    {
+        .name = sText_TypeCollectorName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sTypeCollectorSteps),
+        .getProgress = GetTypeCollectorProgress,
+        .numSubquests = NELEMS(sTypeCollectorSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsTypeCollectorTypeDone,
+        .steps = sTypeCollectorSteps,
+        .done = &sTypeCollectorDone,
+        .subquestInfo = sTypeCollectorSubquests,
+        .bufferText = BufferTypeCollectorText,
+    },
+    [QUEST_KURT_BALLS] =
+    {
+        .name = sText_KurtBallsName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sKurtBallsSteps),
+        .getProgress = GetKurtBallsProgress,
+        .numSubquests = NELEMS(sKurtBallsSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsKurtBallDone,
+        .steps = sKurtBallsSteps,
+        .done = &sKurtBallsDoneStep,
+        .subquestInfo = sKurtBallsSubquests,
+        .bufferText = BufferKurtBallsText,
+    },
+    [QUEST_UNOWN_REPORT] =
+    {
+        .name = sText_UnownReportName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sUnownReportSteps),
+        .getProgress = GetUnownReportProgress,
+        .steps = sUnownReportSteps,
+        .done = &sUnownReportDoneStep,
+        .bufferText = BufferUnownReportText,
+    },
+    [QUEST_EGG_SURVEY] =
+    {
+        .name = sText_EggSurveyName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sEggSurveySteps),
+        .getProgress = GetEggSurveyProgress,
+        .steps = sEggSurveySteps,
+        .done = &sEggSurveyDoneStep,
+        .bufferText = BufferEggSurveyText,
+    },
+    [QUEST_SAFARI] =
+    {
+        .name = sText_SafariName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sSafariSteps),
+        .getProgress = GetSafariProgress,
+        .numSubquests = NELEMS(sSafariSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsSafariTargetDone,
+        .steps = sSafariSteps,
+        .done = &sSafariDoneStep,
+        .subquestInfo = sSafariSubquests,
+        .bufferText = BufferSafariText,
+    },
+    [QUEST_DEXNAV_CENSUS] =
+    {
+        .name = sText_CensusName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sCensusSteps),
+        .getProgress = GetCensusProgress,
+        .numSubquests = NELEMS(sCensusSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsCensusRouteDone,
+        .steps = sCensusSteps,
+        .done = &sCensusDoneStep,
+        .subquestInfo = sCensusSubquests,
+        .bufferText = BufferCensusText,
+    },
+    [QUEST_ACE_TRAINERS] =
+    {
+        .name = sText_AceName,
+        .source = QUEST_SOURCE_FUNC,
+        .numSteps = NELEMS(sAceSteps),
+        .getProgress = GetAceProgress,
+        .numSubquests = NELEMS(sAceSubquests),
+        .subquestSource = QUEST_SOURCE_FUNC,
+        .isSubquestDone = IsAceRouteDone,
+        .steps = sAceSteps,
+        .done = &sAceDoneStep,
+        .subquestInfo = sAceSubquests,
+        .bufferText = BufferAceText,
     },
 #if QUEST_BOOK_TEST_QUESTS
     [QUEST_TEST_STEPS] =
