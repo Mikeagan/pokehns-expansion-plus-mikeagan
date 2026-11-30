@@ -1,0 +1,2060 @@
+#include "global.h"
+#include "event_data.h"
+#include "event_object_movement.h"
+#include "wild_encounter_ow.h"
+#include "quest_log.h"
+#include "item.h"
+#include "main.h"
+#include "option_menu.h"
+#include "string_util.h"
+#include "pokemon.h"
+#include "pokemon_icon.h"
+#include "pokedex.h"
+#include "pokemon_storage_system.h"
+#include "random.h"
+#include "wild_encounter.h"
+#include "randomizer.h"
+#include "side_quests.h"
+#include "battle_main.h"
+#include "battle_partner.h"
+#include "battle_setup.h"
+#include "constants/battle_partner.h"
+#include "constants/characters.h"
+#include "constants/flags.h"
+#include "constants/items.h"
+#include "constants/maps.h"
+#include "constants/opponents.h"
+#include "constants/party_menu.h"
+#include "constants/pokeball.h"
+#include "constants/pokemon.h"
+#include "constants/quests.h"
+#include "constants/side_quests.h"
+#include "constants/species.h"
+#include "constants/vars.h"
+
+// Side quests (docs/plans/side-quests.md). Phase 1 lays the ground the
+// quests count on: one entry point for every catch, called by the battle
+// (Cmd_givecaughtmon) and by the field throw (overworld_catch.c) once the
+// Pokémon is really the player's, and the Unown letters caught.
+
+// The letter mask has a bit per letter, and the quests read it as one.
+STATIC_ASSERT(NUM_UNOWN_FORMS <= 32, SideQuestsUnownLettersFitMask);
+STATIC_ASSERT(SPECIES_UNOWN_QUESTION - SPECIES_UNOWN_B + 2 == NUM_UNOWN_FORMS, SideQuestsUnownFormsContiguous);
+
+#define NOT_UNOWN 0xFF
+
+#if IS_HNS
+// Old Emerald vars no HnS build writes (vars_hns.h). Seven of them are the
+// Mystery Gift block, which ClearMysteryGiftVars zeroes when Mystery Gift is
+// built in: that would wipe the quests.
+#if FREE_MYSTERY_GIFT == FALSE
+#error "The side quests use VAR_GIFT_UNUSED_1..7 (0x40DE-0x40E4): move them before turning Mystery Gift on"
+#endif
+
+static const u16 sSideQuestVars[] =
+{
+    VAR_SQ_THROW_MASTER,
+    VAR_SQ_NINJA,
+    VAR_SQ_OAK_STARTERS,
+    VAR_SQ_KURT_BALLS,
+    VAR_SQ_JOHTO_DEX,
+    VAR_SQ_TYPE_COLLECTOR,
+    VAR_SQ_UNOWN_REPORT,
+    VAR_SQ_EGG_SURVEY,
+    VAR_SQ_SAFARI_WARDEN,
+    VAR_SQ_DEXNAV_CENSUS,
+    VAR_SQ_DEXNAV_CALL,
+};
+#endif
+
+void SideQuests_ClearVarsAndFlags(void)
+{
+#if IS_HNS
+    for (u32 i = 0; i < ARRAY_COUNT(sSideQuestVars); i++)
+        VarSet(sSideQuestVars[i], 0);
+    for (u32 i = 0; i < SIDE_QUEST_FLAGS_COUNT; i++)
+        FlagClear(SIDE_QUEST_FLAGS_START + i);
+#endif
+}
+
+// Wild Unown are created as SPECIES_UNOWN with the letter in the personality
+// (RANDOM_UNOWN_LETTER, wild_encounter.c), the way the Pokédex and the icons
+// read it; a Pokémon given as one of the form species (SPECIES_UNOWN_B...) is
+// that letter whatever its personality.
+u32 SideQuests_GetUnownLetter(u32 species, u32 personality)
+{
+    if (species == SPECIES_UNOWN)
+        return GetUnownLetterByPersonality(personality);
+    if (species >= SPECIES_UNOWN_B && species <= SPECIES_UNOWN_QUESTION)
+        return species - SPECIES_UNOWN_B + 1;
+    return NOT_UNOWN;
+}
+
+static void RecordUnownLetter(u32 species, u32 personality)
+{
+    u32 letter = SideQuests_GetUnownLetter(species, personality);
+
+    if (letter < NUM_UNOWN_FORMS)
+        gSaveBlock3Ptr->unownLettersCaught |= 1u << letter;
+}
+
+bool32 SideQuests_IsUnownLetterCaught(u32 letter)
+{
+    return letter < NUM_UNOWN_FORMS && (gSaveBlock3Ptr->unownLettersCaught >> letter) & 1;
+}
+
+u32 SideQuests_CountUnownLetters(void)
+{
+    u32 count = 0;
+
+    for (u32 letter = 0; letter < NUM_UNOWN_FORMS; letter++)
+        count += SideQuests_IsUnownLetterCaught(letter);
+    return count;
+}
+
+// The mask is new in SAVE_VERSION 16: a save from before has caught Unown
+// the mask never saw. The ones the player still has, in the party and in
+// the PC, are the best record there is of them (save.c's migration).
+void SideQuests_SeedUnownLetters(void)
+{
+    for (u32 i = 0; i < PARTY_SIZE; i++)
+    {
+        if (!GetMonData(&gPlayerParty[i], MON_DATA_IS_EGG))
+            RecordUnownLetter(GetMonData(&gPlayerParty[i], MON_DATA_SPECIES), GetMonData(&gPlayerParty[i], MON_DATA_PERSONALITY));
+    }
+    for (u32 box = 0; box < TOTAL_BOXES_COUNT; box++)
+    {
+        for (u32 pos = 0; pos < IN_BOX_COUNT; pos++)
+        {
+            struct BoxPokemon *boxMon = GetBoxedMonPtr(box, pos);
+
+            if (!GetBoxMonData(boxMon, MON_DATA_IS_EGG))
+                RecordUnownLetter(GetBoxMonData(boxMon, MON_DATA_SPECIES), GetBoxMonData(boxMon, MON_DATA_PERSONALITY));
+        }
+    }
+}
+
+// ---- A: Throw Master (layout in constants/side_quests.h) ----
+
+#define TM_UNNOTICED_SHIFT 0
+#define TM_UNNOTICED_MASK  0xF
+#define TM_FAR_SHIFT       4
+#define TM_FAR_MASK        0x7
+#define TM_WATER_SHIFT     7
+#define TM_WATER_MASK      0x3
+#define TM_ACCEPTED        (1 << 9)
+#define TM_REWARD_SHIFT    10 // one bit per task
+#define TM_CHARM_GIVEN     (1 << 13)
+
+STATIC_ASSERT(THROW_MASTER_UNNOTICED_GOAL <= TM_UNNOTICED_MASK, ThrowMasterUnnoticedFits);
+STATIC_ASSERT(THROW_MASTER_FAR_GOAL <= TM_FAR_MASK, ThrowMasterFarFits);
+STATIC_ASSERT(THROW_MASTER_WATER_GOAL <= TM_WATER_MASK, ThrowMasterWaterFits);
+STATIC_ASSERT(TM_REWARD_SHIFT + THROW_MASTER_TASK_COUNT <= 13, ThrowMasterRewardBitsFit);
+
+static const struct {
+    u8 shift;
+    u8 mask;
+    u8 goal;
+    u16 reward;
+} sThrowMasterTasks[THROW_MASTER_TASK_COUNT] =
+{
+    [THROW_MASTER_TASK_UNNOTICED] = { TM_UNNOTICED_SHIFT, TM_UNNOTICED_MASK, THROW_MASTER_UNNOTICED_GOAL, ITEM_QUICK_BALL },
+    [THROW_MASTER_TASK_FAR]       = { TM_FAR_SHIFT,       TM_FAR_MASK,       THROW_MASTER_FAR_GOAL,       ITEM_ULTRA_BALL },
+    [THROW_MASTER_TASK_WATER]     = { TM_WATER_SHIFT,     TM_WATER_MASK,     THROW_MASTER_WATER_GOAL,     ITEM_DIVE_BALL },
+};
+
+#define THROW_MASTER_REWARD_COUNT 10
+
+u32 ThrowMaster_GetCount(u32 task)
+{
+    if (task >= THROW_MASTER_TASK_COUNT)
+        return 0;
+    return (VarGet(VAR_SQ_THROW_MASTER) >> sThrowMasterTasks[task].shift) & sThrowMasterTasks[task].mask;
+}
+
+bool32 ThrowMaster_IsTaskDone(u32 task)
+{
+    return task < THROW_MASTER_TASK_COUNT && ThrowMaster_GetCount(task) >= sThrowMasterTasks[task].goal;
+}
+
+bool32 ThrowMaster_IsAccepted(void)
+{
+    return (VarGet(VAR_SQ_THROW_MASTER) & TM_ACCEPTED) != 0;
+}
+
+bool32 ThrowMaster_IsCharmGiven(void)
+{
+    return (VarGet(VAR_SQ_THROW_MASTER) & TM_CHARM_GIVEN) != 0;
+}
+
+static bool32 IsTaskRewardGiven(u32 task)
+{
+    return (VarGet(VAR_SQ_THROW_MASTER) >> (TM_REWARD_SHIFT + task)) & 1;
+}
+
+// The first task done whose prize is still to hand over, THROW_MASTER_TASK_COUNT if none.
+static u32 GetTaskRewardDue(void)
+{
+    u32 task;
+
+    for (task = 0; task < THROW_MASTER_TASK_COUNT; task++)
+    {
+        if (ThrowMaster_IsTaskDone(task) && !IsTaskRewardGiven(task))
+            break;
+    }
+    return task;
+}
+
+static bool32 AreAllTasksDone(void)
+{
+    for (u32 task = 0; task < THROW_MASTER_TASK_COUNT; task++)
+    {
+        if (!ThrowMaster_IsTaskDone(task))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+u32 ThrowMaster_GetState(void)
+{
+    if (!ThrowMaster_IsAccepted())
+        return THROW_MASTER_STATE_NEW;
+    if (ThrowMaster_IsCharmGiven())
+        return THROW_MASTER_STATE_DONE;
+    if (GetTaskRewardDue() < THROW_MASTER_TASK_COUNT)
+        return THROW_MASTER_STATE_REWARD;
+    if (AreAllTasksDone())
+        return THROW_MASTER_STATE_CHARM;
+    return THROW_MASTER_STATE_ACTIVE;
+}
+
+static void AddToTask(u32 task)
+{
+    u32 value = VarGet(VAR_SQ_THROW_MASTER);
+    u32 shift = sThrowMasterTasks[task].shift;
+    u32 count = (value >> shift) & sThrowMasterTasks[task].mask;
+
+    if (count >= sThrowMasterTasks[task].goal)
+        return;
+    value &= ~(sThrowMasterTasks[task].mask << shift);
+    value |= (count + 1) << shift;
+    VarSet(VAR_SQ_THROW_MASTER, value);
+}
+
+// D2: with OVERWORLD CATCH on, "unnoticed" is a Ball thrown in the field at a
+// Pokémon that had not noticed the player. Off, there is no such throw: a
+// battle catch on the first turn with a Poké, Great or Ultra Ball stands in
+// for it (no Quick Ball, whose first turn bonus would make it free).
+static bool32 IsUnnoticedCatch(const struct SideQuestCatch *caught)
+{
+    if (caught->overworld)
+        return caught->unnoticed;
+    if (IsOverworldCatchEnabled() || caught->trainerMon || !caught->firstTurn)
+        return FALSE;
+    return caught->ball == ITEM_POKE_BALL || caught->ball == ITEM_GREAT_BALL || caught->ball == ITEM_ULTRA_BALL;
+}
+
+static void ThrowMaster_OnCatch(const struct SideQuestCatch *caught)
+{
+    // From the Camper's yes on: the catches before it were never saved.
+    if (!ThrowMaster_IsAccepted() || ThrowMaster_IsCharmGiven())
+        return;
+    if (IsUnnoticedCatch(caught))
+        AddToTask(THROW_MASTER_TASK_UNNOTICED);
+    if (caught->overworld && caught->distance >= THROW_MASTER_FAR_DISTANCE)
+        AddToTask(THROW_MASTER_TASK_FAR);
+    // On the water, from the shore or from Surf: water Pokémon only appear
+    // while the player surfs (ShouldSpawnWaterOWE, wild_encounter_ow.c), and
+    // are swapped for land ones soon after the player lands, so "from the
+    // shore" alone was a trick, not a test (user, 28/11).
+    if (caught->overworld && caught->targetOnWater)
+        AddToTask(THROW_MASTER_TASK_WATER);
+}
+
+// Specials for the Camper (data/maps/Route36_hns/scripts.inc).
+
+// VAR_RESULT = THROW_MASTER_STATE_*; for a task's prize VAR_0x8004 = task,
+// VAR_0x8005 = item, VAR_0x8006 = how many.
+void ThrowMaster_GetScriptState(void)
+{
+    gSpecialVar_Result = ThrowMaster_GetState();
+    if (gSpecialVar_Result == THROW_MASTER_STATE_REWARD)
+    {
+        gSpecialVar_0x8004 = GetTaskRewardDue();
+        gSpecialVar_0x8005 = sThrowMasterTasks[gSpecialVar_0x8004].reward;
+        gSpecialVar_0x8006 = THROW_MASTER_REWARD_COUNT;
+    }
+}
+
+void ThrowMaster_Accept(void)
+{
+    VarSet(VAR_SQ_THROW_MASTER, TM_ACCEPTED);
+}
+
+// VAR_0x8004: a task, or THROW_MASTER_CHARM.
+void ThrowMaster_MarkRewardGiven(void)
+{
+    u32 value = VarGet(VAR_SQ_THROW_MASTER);
+
+    if (gSpecialVar_0x8004 == THROW_MASTER_CHARM)
+        value |= TM_CHARM_GIVEN;
+    else if (gSpecialVar_0x8004 < THROW_MASTER_TASK_COUNT)
+        value |= 1 << (TM_REWARD_SHIFT + gSpecialVar_0x8004);
+    VarSet(VAR_SQ_THROW_MASTER, value);
+}
+
+// gStringVar1/2/3 = the three counts. VAR_RESULT = TRUE if OVERWORLD CATCH is
+// on, which the last two tasks need.
+void ThrowMaster_BufferCounts(void)
+{
+    ConvertIntToDecimalStringN(gStringVar1, ThrowMaster_GetCount(THROW_MASTER_TASK_UNNOTICED), STR_CONV_MODE_LEFT_ALIGN, 2);
+    ConvertIntToDecimalStringN(gStringVar2, ThrowMaster_GetCount(THROW_MASTER_TASK_FAR), STR_CONV_MODE_LEFT_ALIGN, 1);
+    ConvertIntToDecimalStringN(gStringVar3, ThrowMaster_GetCount(THROW_MASTER_TASK_WATER), STR_CONV_MODE_LEFT_ALIGN, 1);
+    gSpecialVar_Result = IsOverworldCatchEnabled();
+}
+
+// ---- B: Ninja School (layout in constants/side_quests.h) ----
+
+#define NINJA_COUNT_MASK 0x7
+#define NINJA_ACCEPTED   (1 << 3)
+#define NINJA_REWARD     (1 << 4)
+
+STATIC_ASSERT(NINJA_GOAL <= NINJA_COUNT_MASK, NinjaCountFits);
+
+u32 Ninja_GetCount(void)
+{
+    return VarGet(VAR_SQ_NINJA) & NINJA_COUNT_MASK;
+}
+
+u32 Ninja_GetState(void)
+{
+    u32 value = VarGet(VAR_SQ_NINJA);
+
+    if (!(value & NINJA_ACCEPTED))
+        return NINJA_STATE_NEW;
+    if (value & NINJA_REWARD)
+        return NINJA_STATE_DONE;
+    if (Ninja_GetCount() >= NINJA_GOAL)
+        return NINJA_STATE_REWARD;
+    return NINJA_STATE_ACTIVE;
+}
+
+// Whether the Pokémon the player is about to touch had noticed them. Read
+// when the contact script starts (data/scripts/wild_encounter.inc), before
+// the Pokémon walks up and "!" shows: after that every one is aware.
+static bool8 sContactWasUnnoticed;
+// The contact script also runs when a wild Pokémon walks into the player or
+// the follower (TryTriggerOverworldWildEncounter): that is no sneaking, even
+// if it had not noticed them. Reset by every contact script.
+static bool8 sOWEMovedIntoPlayer;
+
+void SideQuests_NoteOWEMovedIntoPlayer(bool32 movedIntoPlayer)
+{
+    sOWEMovedIntoPlayer = movedIntoPlayer;
+}
+
+// VAR_LAST_TALKED is the wild Pokémon.
+void SideQuests_NoteWildContact(void)
+{
+    u32 objEventId = GetObjectEventIdByLocalId(VarGet(VAR_LAST_TALKED));
+
+    sContactWasUnnoticed = !sOWEMovedIntoPlayer
+                        && objEventId < OBJECT_EVENTS_COUNT
+                        && !IsOWEAwareOfPlayer(&gObjectEvents[objEventId]);
+    sOWEMovedIntoPlayer = FALSE;
+}
+
+// A Pokémon sent at a wild one is not a touch.
+void SideQuests_ClearWildContact(void)
+{
+    sContactWasUnnoticed = FALSE;
+    sOWEMovedIntoPlayer = FALSE;
+}
+
+// StartWildBattleWithOWE: a wild battle with an overworld Pokémon starts.
+void SideQuests_OnWildBattleStart(void)
+{
+    u32 value = VarGet(VAR_SQ_NINJA);
+    u32 count = value & NINJA_COUNT_MASK;
+    bool8 unnoticed = sContactWasUnnoticed;
+
+    sContactWasUnnoticed = FALSE;
+    if (!unnoticed || !(value & NINJA_ACCEPTED) || (value & NINJA_REWARD) || count >= NINJA_GOAL)
+        return;
+    VarSet(VAR_SQ_NINJA, (value & ~NINJA_COUNT_MASK) | (count + 1));
+}
+
+// Specials for the student (data/maps/FuchsiaCity_hns/scripts.inc).
+void Ninja_GetScriptState(void)
+{
+    gSpecialVar_Result = Ninja_GetState();
+}
+
+void Ninja_Accept(void)
+{
+    VarSet(VAR_SQ_NINJA, NINJA_ACCEPTED);
+}
+
+void Ninja_MarkRewardGiven(void)
+{
+    VarSet(VAR_SQ_NINJA, VarGet(VAR_SQ_NINJA) | NINJA_REWARD);
+}
+
+// gStringVar1 = battles left to start.
+void Ninja_BufferCount(void)
+{
+    u32 count = Ninja_GetCount();
+
+    ConvertIntToDecimalStringN(gStringVar1, count < NINJA_GOAL ? NINJA_GOAL - count : 0, STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+// ---- C: Eevee in the Sun (flags in flags_hns.h) ----
+
+u32 Eevee_GetState(void)
+{
+    if (FlagGet(FLAG_SQ_EEVEE_DONE))
+        return EEVEE_STATE_DONE;
+    if (FlagGet(FLAG_SQ_EEVEE_ACCEPTED))
+        return EEVEE_STATE_ACTIVE;
+    // She tells the story once the player has been all the way down Red's Path.
+    if (QuestLog_GetState(QUEST_REDS_PATH) != QUEST_STATE_COMPLETED)
+        return EEVEE_STATE_NOT_READY;
+    return EEVEE_STATE_NEW;
+}
+
+void Eevee_GetScriptState(void)
+{
+    gSpecialVar_Result = Eevee_GetState();
+}
+
+void Eevee_Accept(void)
+{
+    FlagSet(FLAG_SQ_EEVEE_ACCEPTED);
+}
+
+// After ChoosePartyMon: VAR_0x8004 is the slot.
+void Eevee_IsUmbreonChosen(void)
+{
+    gSpecialVar_Result = gSpecialVar_0x8004 < PARTY_SIZE
+                      && !GetMonData(&gPlayerParty[gSpecialVar_0x8004], MON_DATA_IS_EGG)
+                      && GetMonData(&gPlayerParty[gSpecialVar_0x8004], MON_DATA_SPECIES) == SPECIES_UMBREON;
+}
+
+// Gives the Eevee (the player is its Original Trainer) and ends the quest.
+// VAR_RESULT = MON_GIVEN_TO_PARTY, _TO_PC or MON_CANT_GIVE; on the last the
+// quest stays open and she offers it again. Randomized like every gift
+// Pokémon (ScriptGiveMon); STR_VAR_1 and VAR_TEMP_TRANSFERRED_SPECIES carry
+// the species for Common_EventScript_GiftMon.
+void Eevee_Give(void)
+{
+    struct Pokemon mon;
+    u32 friendship = EEVEE_GIFT_FRIENDSHIP;
+    u16 species = SPECIES_EEVEE;
+
+#if RANDOMIZER_AVAILABLE
+    if (RandomizerFeatureEnabled(RANDOMIZE_FIXED_MON))
+        species = RandomizeMon(RANDOMIZER_REASON_FIXED_ENCOUNTER, GetRandomizerOption(RANDOMIZER_OPTION_SPECIES_MODE), Random32(), species);
+#endif
+    VarSet(VAR_TEMP_TRANSFERRED_SPECIES, species);
+    StringCopy(gStringVar1, GetSpeciesName(species));
+    CreateRandomMon(&mon, species, 5);
+    SetMonData(&mon, MON_DATA_FRIENDSHIP, &friendship);
+    gSpecialVar_Result = GiveScriptedMonToPlayer(&mon, PARTY_SIZE);
+    if (gSpecialVar_Result != MON_CANT_GIVE)
+        FlagSet(FLAG_SQ_EEVEE_DONE);
+}
+
+// ---- D: Oak's Starters (VAR_SQ_OAK_STARTERS, layout in constants/side_quests.h) ----
+
+#define OAK_GIVEN_BIT(part) (1 << (part))
+#define OAK_TOLD_BIT(part)  (1 << (OAK_PART_COUNT + (part)))
+
+static const u8 sOakChallenges[OAK_PART_COUNT] =
+{
+    OAK_PART_0_CHALLENGES, OAK_PART_1_CHALLENGES, OAK_PART_2_CHALLENGES,
+};
+static const u16 sOakSpecies[OAK_PART_COUNT] = { SPECIES_BULBASAUR, SPECIES_SQUIRTLE, SPECIES_CHARMANDER };
+static const u8 sOakLevels[OAK_PART_COUNT] = { 5, 10, 5 };
+static const u8 sOakName[] = _("OAK");
+
+u32 Oak_GetChallengesWon(void)
+{
+    u32 i, won = 0;
+
+    for (i = 0; i < REDS_PATH_CHALLENGE_COUNT; i++)
+    {
+        if (RedsPath_IsChallengeWon(i))
+            won++;
+    }
+    return won;
+}
+
+u32 Oak_GetChallengesNeeded(u32 part)
+{
+    return part < OAK_PART_COUNT ? sOakChallenges[part] : 0;
+}
+
+// The first part whose starter is not handed over, OAK_PART_COUNT if none.
+u32 Oak_GetPart(void)
+{
+    u32 part, vars = VarGet(VAR_SQ_OAK_STARTERS);
+
+    for (part = 0; part < OAK_PART_COUNT; part++)
+    {
+        if (!(vars & OAK_GIVEN_BIT(part)))
+            break;
+    }
+    return part;
+}
+
+u32 Oak_GetState(void)
+{
+    u32 part = Oak_GetPart();
+    bool32 ready;
+
+    if (part >= OAK_PART_COUNT)
+        return OAK_STATE_DONE;
+    ready = Oak_GetChallengesWon() >= sOakChallenges[part];
+    // The quest shows up in the book once Oak has told the first story.
+    if (!(VarGet(VAR_SQ_OAK_STARTERS) & OAK_TOLD_BIT(OAK_PART_BULBASAUR)))
+        return ready ? OAK_STATE_NEW : OAK_STATE_NOT_READY;
+    return ready ? OAK_STATE_READY : OAK_STATE_WAITING;
+}
+
+// VAR_RESULT = OAK_STATE_*, VAR_0x8004 = the part, VAR_0x8005 = its story
+// has been told already.
+void Oak_GetScriptState(void)
+{
+    u32 part = Oak_GetPart();
+
+    gSpecialVar_Result = Oak_GetState();
+    gSpecialVar_0x8004 = part;
+    gSpecialVar_0x8005 = part < OAK_PART_COUNT && (VarGet(VAR_SQ_OAK_STARTERS) & OAK_TOLD_BIT(part));
+}
+
+void Oak_MarkStoryTold(void)
+{
+    u32 part = Oak_GetPart();
+
+    if (part < OAK_PART_COUNT)
+        VarSet(VAR_SQ_OAK_STARTERS, VarGet(VAR_SQ_OAK_STARTERS) | OAK_TOLD_BIT(part));
+}
+
+// Gives the starter of the current part: Original Trainer OAK, ID 15196 (plan
+// D7), the Pokémon Center Ball. Randomized like every gift Pokémon. VAR_RESULT
+// = MON_GIVEN_TO_PARTY / _TO_PC (a full party sends it to the PC, like the
+// Eevee); STR_VAR_1 and VAR_TEMP_TRANSFERRED_SPECIES for Common_EventScript_GiftMon.
+void Oak_GiveStarter(void)
+{
+    u32 part = Oak_GetPart();
+    u16 species;
+    u32 value;
+    struct Pokemon mon;
+    u8 otName[PLAYER_NAME_LENGTH + 1];
+
+    gSpecialVar_Result = MON_CANT_GIVE;
+    if (part >= OAK_PART_COUNT)
+        return;
+    species = sOakSpecies[part];
+#if RANDOMIZER_AVAILABLE
+    if (RandomizerFeatureEnabled(RANDOMIZE_FIXED_MON))
+        species = RandomizeMon(RANDOMIZER_REASON_FIXED_ENCOUNTER, GetRandomizerOption(RANDOMIZER_OPTION_SPECIES_MODE), Random32(), species);
+#endif
+    VarSet(VAR_TEMP_TRANSFERRED_SPECIES, species);
+    StringCopy(gStringVar1, GetSpeciesName(species));
+    CreateMon(&mon, species, sOakLevels[part],
+              GetMonPersonality(species, MON_GENDER_RANDOM, NATURE_RANDOM, RANDOM_UNOWN_LETTER),
+              OTID_STRUCT_PRESET(OAK_STARTER_ID));
+    GiveMonInitialMoveset(&mon);
+    value = BALL_POKE;
+    SetMonData(&mon, MON_DATA_POKEBALL, &value);
+    memset(otName, EOS, sizeof(otName));
+    StringCopyN(otName, sOakName, PLAYER_NAME_LENGTH);
+    SetMonData(&mon, MON_DATA_OT_NAME, otName);
+    value = MALE;
+    SetMonData(&mon, MON_DATA_OT_GENDER, &value);
+    CalculateMonStats(&mon);
+    gSpecialVar_Result = GiveScriptedMonToPlayer(&mon, PARTY_SIZE);
+    if (gSpecialVar_Result != MON_CANT_GIVE)
+        VarSet(VAR_SQ_OAK_STARTERS, VarGet(VAR_SQ_OAK_STARTERS) | OAK_GIVEN_BIT(part));
+}
+
+// ---- J: Hyper Training (flags in flags_hns.h) ----
+
+// Plan D8: read every time, the option can change at any moment.
+u32 Hyper_GetState(void)
+{
+    if (gSaveBlock3Ptr->challengeSettings.tx_Challenges_MaxPartyIVs != 0)
+        return HYPER_STATE_REFUSED;
+    if (FlagGet(FLAG_SQ_HYPER_DONE))
+        return HYPER_STATE_DONE;
+    if (FlagGet(FLAG_SQ_HYPER_ACCEPTED))
+        return HYPER_STATE_ACTIVE;
+    return HYPER_STATE_NEW;
+}
+
+void Hyper_GetScriptState(void)
+{
+    gSpecialVar_Result = Hyper_GetState();
+}
+
+void Hyper_Accept(void)
+{
+    FlagSet(FLAG_SQ_HYPER_ACCEPTED);
+}
+
+// After ChoosePartyMon: VAR_0x8004 is the slot. Hyper Training is for
+// Pokémon at the top level, as in the games.
+void Hyper_IsLevel100Chosen(void)
+{
+    gSpecialVar_Result = gSpecialVar_0x8004 < PARTY_SIZE
+                      && !GetMonData(&gPlayerParty[gSpecialVar_0x8004], MON_DATA_IS_EGG)
+                      && GetMonData(&gPlayerParty[gSpecialVar_0x8004], MON_DATA_LEVEL) == MAX_LEVEL;
+}
+
+void Hyper_MarkDone(void)
+{
+    FlagSet(FLAG_SQ_HYPER_DONE);
+}
+
+static bool32 CanHyperTrainStat(struct Pokemon *mon, u32 stat)
+{
+    return !GetMonData(mon, MON_DATA_HYPER_TRAINED_HP + stat)
+        && GetMonData(mon, MON_DATA_HP_IV + stat) < MAX_PER_STAT_IVS;
+}
+
+// After ChoosePartyMon: VAR_RESULT = whether any stat of VAR_0x8004 can
+// still be Hyper Trained, so a cap is never taken for nothing.
+void Hyper_CanTrainAny(void)
+{
+    gSpecialVar_Result = FALSE;
+    if (gSpecialVar_0x8004 >= PARTY_SIZE)
+        return;
+    for (u32 stat = 0; stat < NUM_STATS; stat++)
+    {
+        if (CanHyperTrainStat(&gPlayerParty[gSpecialVar_0x8004], stat))
+            gSpecialVar_Result = TRUE;
+    }
+}
+
+// Hyper Trains every stat of VAR_0x8004 that can be: the free first time and
+// the Gold Bottle Cap.
+void Hyper_TrainAll(void)
+{
+    struct Pokemon *mon;
+    bool32 trained = TRUE;
+
+    if (gSpecialVar_0x8004 >= PARTY_SIZE)
+        return;
+    mon = &gPlayerParty[gSpecialVar_0x8004];
+    for (u32 stat = 0; stat < NUM_STATS; stat++)
+    {
+        if (CanHyperTrainStat(mon, stat))
+            SetMonData(mon, MON_DATA_HYPER_TRAINED_HP + stat, &trained);
+    }
+    CalculateMonStats(mon);
+}
+
+// ---- F: The Johto Pokédex (layout in constants/side_quests.h) ----
+
+#define JD_STEPS_GIVEN_MASK 0x7
+
+STATIC_ASSERT(JOHTO_DEX_STEP_COUNT <= JD_STEPS_GIVEN_MASK, JohtoDexStepsFit);
+
+static const struct {
+    u16 caught;
+    u16 item;
+    u8 count;
+} sJohtoDexSteps[JOHTO_DEX_STEP_COUNT] =
+{
+    {  50, ITEM_ULTRA_BALL,    10 },
+    { 100, ITEM_BOTTLE_CAP,     1 },
+    { 150, ITEM_EXP_CANDY_XL,   2 },
+    { 200, ITEM_BOTTLE_CAP,     2 },
+    { 250, ITEM_RARE_CANDY,     3 },
+    // The whole Johto Pokédex, Celebi included (JOHTO_DEX_COUNT - 1 entries).
+    { JOHTO_DEX_COUNT - 1, ITEM_SHINY_CHARM, 1 },
+};
+
+u32 JohtoDex_GetCaught(void)
+{
+    return GetJohtoPokedexCount(FLAG_GET_CAUGHT);
+}
+
+u32 JohtoDex_GetStepsGiven(void)
+{
+    return VarGet(VAR_SQ_JOHTO_DEX) & JD_STEPS_GIVEN_MASK;
+}
+
+// The caught count the next prize needs; the last step's once every prize is given.
+u32 JohtoDex_GetGoal(void)
+{
+    u32 step = JohtoDex_GetStepsGiven();
+
+    return sJohtoDexSteps[step < JOHTO_DEX_STEP_COUNT ? step : JOHTO_DEX_STEP_COUNT - 1].caught;
+}
+
+u32 JohtoDex_GetState(void)
+{
+    u32 step = JohtoDex_GetStepsGiven();
+
+    if (!FlagGet(FLAG_SYS_POKEDEX_GET) || VarGet(VAR_NEWBARKTOWN_LABSTATE) < JOHTO_DEX_LAB_STATE)
+        return JOHTO_DEX_STATE_NOT_READY;
+    if (step >= JOHTO_DEX_STEP_COUNT)
+        return JOHTO_DEX_STATE_DONE;
+    if (JohtoDex_GetCaught() < sJohtoDexSteps[step].caught)
+        return JOHTO_DEX_STATE_ACTIVE;
+    return step == JOHTO_DEX_STEP_COUNT - 1 ? JOHTO_DEX_STATE_CHARM : JOHTO_DEX_STATE_REWARD;
+}
+
+// Specials for Elm (data/maps/NewBarkTown_Lab_hns/scripts.inc).
+void JohtoDex_GetScriptState(void)
+{
+    u32 step = JohtoDex_GetStepsGiven();
+
+    gSpecialVar_Result = JohtoDex_GetState();
+    if (step < JOHTO_DEX_STEP_COUNT)
+    {
+        gSpecialVar_0x8004 = step;
+        gSpecialVar_0x8005 = sJohtoDexSteps[step].item;
+        gSpecialVar_0x8006 = sJohtoDexSteps[step].count;
+    }
+}
+
+// VAR_0x8004: the step just handed over. Steps are given in order, so this
+// is a check, not a choice: a stale 0x8004 can never skip or repeat one.
+void JohtoDex_MarkStepGiven(void)
+{
+    u32 step = JohtoDex_GetStepsGiven();
+
+    if (gSpecialVar_0x8004 == step && step < JOHTO_DEX_STEP_COUNT)
+        VarSet(VAR_SQ_JOHTO_DEX, (VarGet(VAR_SQ_JOHTO_DEX) & ~JD_STEPS_GIVEN_MASK) | (step + 1));
+}
+
+// ---- G: Type Collector (layout in constants/side_quests.h) ----
+
+static void CountCaughtPerType(u8 *counts);
+
+// The order of the prize bits, and of the quest book's subquests.
+static const u8 sTypeCollectorTypes[TYPE_COLLECTOR_TYPE_COUNT] =
+{
+    TYPE_NORMAL, TYPE_FIGHTING, TYPE_FLYING, TYPE_POISON, TYPE_GROUND, TYPE_ROCK,
+    TYPE_BUG, TYPE_GHOST, TYPE_STEEL, TYPE_FIRE, TYPE_WATER, TYPE_GRASS,
+    TYPE_ELECTRIC, TYPE_PSYCHIC, TYPE_ICE, TYPE_DRAGON, TYPE_DARK, TYPE_FAIRY,
+};
+
+#define TYPE_COLLECTOR_VAR_BITS 16
+STATIC_ASSERT(TYPE_COLLECTOR_TYPE_COUNT == TYPE_COLLECTOR_VAR_BITS + 2, TypeCollectorPrizeBitsFit);
+
+#define TYPE_COLLECTOR_PRIZE       ITEM_BOTTLE_CAP
+#define TYPE_COLLECTOR_FINAL_PRIZE ITEM_GOLD_BOTTLE_CAP
+#define TYPE_COLLECTOR_FINAL_COUNT 4
+
+u32 TypeCollector_GetType(u32 index)
+{
+    return index < TYPE_COLLECTOR_TYPE_COUNT ? sTypeCollectorTypes[index] : TYPE_NONE;
+}
+
+// Caught species per type, in sTypeCollectorTypes order. Every national entry
+// counts once for each of its types; with P_SEPARATE_REGIONAL_FORMS a regional
+// form has its own entry, so an Alolan Marowak is Fire and Ghost.
+// The quest book asks once per subquest row, 18 times a redraw, and each
+// count is a scan of more than 1000 Pokédex entries: the last scan is kept
+// for the frame it was made in (caught flags never change mid-frame).
+static u8 sTypeCollectorCounts[TYPE_COLLECTOR_TYPE_COUNT];
+static u32 sTypeCollectorCountFrame;
+static bool8 sTypeCollectorCountValid;
+
+void TypeCollector_CountCaught(u8 *counts)
+{
+    if (!sTypeCollectorCountValid || sTypeCollectorCountFrame != gMain.vblankCounter1)
+    {
+        CountCaughtPerType(sTypeCollectorCounts);
+        sTypeCollectorCountFrame = gMain.vblankCounter1;
+        sTypeCollectorCountValid = TRUE;
+    }
+    for (u32 i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+        counts[i] = sTypeCollectorCounts[i];
+}
+
+static void CountCaughtPerType(u8 *counts)
+{
+    for (u32 i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+        counts[i] = 0;
+    for (u32 dexNum = 1; dexNum <= NATIONAL_DEX_COUNT; dexNum++)
+    {
+        u32 species, type1, type2;
+
+        if (!GetSetPokedexFlag(dexNum, FLAG_GET_CAUGHT))
+            continue;
+        species = NationalPokedexNumToSpecies(dexNum);
+        type1 = gSpeciesInfo[species].types[0];
+        type2 = gSpeciesInfo[species].types[1];
+        for (u32 i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+        {
+            if ((sTypeCollectorTypes[i] == type1 || sTypeCollectorTypes[i] == type2) && counts[i] < 0xFF)
+                counts[i]++;
+        }
+    }
+}
+
+static bool32 IsTypePrizeGiven(u32 index)
+{
+    if (index < TYPE_COLLECTOR_VAR_BITS)
+        return (VarGet(VAR_SQ_TYPE_COLLECTOR) >> index) & 1;
+    return FlagGet(index == TYPE_COLLECTOR_VAR_BITS ? FLAG_SQ_TYPES_PRIZE_16 : FLAG_SQ_TYPES_PRIZE_17);
+}
+
+u32 TypeCollector_CountTypesDone(void)
+{
+    u8 counts[TYPE_COLLECTOR_TYPE_COUNT];
+    u32 done = 0;
+
+    TypeCollector_CountCaught(counts);
+    for (u32 i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+        done += counts[i] >= TYPE_COLLECTOR_GOAL;
+    return done;
+}
+
+// The first type at the goal whose prize is still to hand over,
+// TYPE_COLLECTOR_TYPE_COUNT if none.
+static u32 GetTypePrizeDue(void)
+{
+    u8 counts[TYPE_COLLECTOR_TYPE_COUNT];
+    u32 i;
+
+    TypeCollector_CountCaught(counts);
+    for (i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+    {
+        if (counts[i] >= TYPE_COLLECTOR_GOAL && !IsTypePrizeGiven(i))
+            break;
+    }
+    return i;
+}
+
+static bool32 AreAllTypePrizesGiven(void)
+{
+    for (u32 i = 0; i < TYPE_COLLECTOR_TYPE_COUNT; i++)
+    {
+        if (!IsTypePrizeGiven(i))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+u32 TypeCollector_GetState(void)
+{
+    if (!FlagGet(FLAG_SYS_POKEDEX_GET))
+        return TYPE_COLLECTOR_STATE_NO_DEX;
+    if (!FlagGet(FLAG_SQ_TYPES_TOLD))
+        return TYPE_COLLECTOR_STATE_NEW;
+    if (FlagGet(FLAG_SQ_TYPES_DONE))
+        return TYPE_COLLECTOR_STATE_DONE;
+    if (GetTypePrizeDue() < TYPE_COLLECTOR_TYPE_COUNT)
+        return TYPE_COLLECTOR_STATE_REWARD;
+    if (AreAllTypePrizesGiven())
+        return TYPE_COLLECTOR_STATE_FINAL;
+    return TYPE_COLLECTOR_STATE_ACTIVE;
+}
+
+// Specials for the aide (data/maps/NewBarkTown_Lab_hns/scripts.inc).
+void TypeCollector_GetScriptState(void)
+{
+    gSpecialVar_Result = TypeCollector_GetState();
+    if (gSpecialVar_Result == TYPE_COLLECTOR_STATE_REWARD)
+    {
+        gSpecialVar_0x8004 = GetTypePrizeDue();
+        gSpecialVar_0x8005 = TYPE_COLLECTOR_PRIZE;
+        gSpecialVar_0x8006 = 1;
+        StringCopy(gStringVar1, gTypesInfo[sTypeCollectorTypes[gSpecialVar_0x8004]].name);
+    }
+    else if (gSpecialVar_Result == TYPE_COLLECTOR_STATE_FINAL)
+    {
+        gSpecialVar_0x8005 = TYPE_COLLECTOR_FINAL_PRIZE;
+        gSpecialVar_0x8006 = TYPE_COLLECTOR_FINAL_COUNT;
+    }
+}
+
+void TypeCollector_MarkTold(void)
+{
+    FlagSet(FLAG_SQ_TYPES_TOLD);
+}
+
+// VAR_0x8004: the type's index just rewarded.
+void TypeCollector_MarkTypeGiven(void)
+{
+    u32 index = gSpecialVar_0x8004;
+
+    if (index < TYPE_COLLECTOR_VAR_BITS)
+        VarSet(VAR_SQ_TYPE_COLLECTOR, VarGet(VAR_SQ_TYPE_COLLECTOR) | (1u << index));
+    else if (index == TYPE_COLLECTOR_VAR_BITS)
+        FlagSet(FLAG_SQ_TYPES_PRIZE_16);
+    else if (index == TYPE_COLLECTOR_VAR_BITS + 1)
+        FlagSet(FLAG_SQ_TYPES_PRIZE_17);
+}
+
+void TypeCollector_MarkDone(void)
+{
+    FlagSet(FLAG_SQ_TYPES_DONE);
+}
+
+// ---- E: Kurt's Balls (layout in constants/side_quests.h) ----
+
+#define KB_ACCEPTED    (1 << 7)
+#define KB_STEPS_SHIFT 8
+#define KB_STEPS_MASK  0x7
+
+STATIC_ASSERT(KURT_BALL_COUNT <= KB_STEPS_MASK, KurtBallStepsFit);
+
+// The seven Balls of Kurt's shop (sKurtBallShopItems, shop.c), in the order of
+// the quest book's subquests (quests.h): kept in step by hand.
+static const u16 sKurtBalls[KURT_BALL_COUNT] =
+{
+    ITEM_LOVE_BALL, ITEM_LURE_BALL, ITEM_FRIEND_BALL, ITEM_HEAVY_BALL,
+    ITEM_MOON_BALL, ITEM_FAST_BALL, ITEM_LEVEL_BALL,
+};
+
+// The N-th prize is due at N Balls caught (user, 29/11).
+static const struct {
+    u16 item;
+    u8 count;
+} sKurtBallPrizes[KURT_BALL_COUNT] =
+{
+    { ITEM_BOTTLE_CAP,   1 },
+    { ITEM_QUICK_BALL,   5 },
+    { ITEM_BOTTLE_CAP,   1 },
+    { ITEM_BOTTLE_CAP,   1 },
+    { ITEM_PREMIER_BALL, 5 },
+    { ITEM_BOTTLE_CAP,   1 },
+    { ITEM_DREAM_BALL,   5 }, // the last: Kurt's final prize
+};
+
+static bool32 KurtBalls_IsAccepted(void)
+{
+    return (VarGet(VAR_SQ_KURT_BALLS) & KB_ACCEPTED) != 0;
+}
+
+bool32 KurtBalls_IsBallDone(u32 index)
+{
+    return index < KURT_BALL_COUNT && (VarGet(VAR_SQ_KURT_BALLS) >> index) & 1;
+}
+
+u32 KurtBalls_CountDone(void)
+{
+    u32 count = 0;
+
+    for (u32 i = 0; i < KURT_BALL_COUNT; i++)
+        count += KurtBalls_IsBallDone(i);
+    return count;
+}
+
+u32 KurtBalls_GetStepsGiven(void)
+{
+    return (VarGet(VAR_SQ_KURT_BALLS) >> KB_STEPS_SHIFT) & KB_STEPS_MASK;
+}
+
+u32 KurtBalls_GetState(void)
+{
+    u32 steps = KurtBalls_GetStepsGiven();
+    u32 done = KurtBalls_CountDone();
+
+    if (VarGet(VAR_AZALEA_TOWN_STATE) < KURT_AZALEA_STATE_OPEN)
+        return KURT_BALLS_STATE_NOT_READY;
+    if (!KurtBalls_IsAccepted())
+        return KURT_BALLS_STATE_NEW;
+    if (steps >= KURT_BALL_COUNT)
+        return KURT_BALLS_STATE_DONE;
+    if (done <= steps)
+        return KURT_BALLS_STATE_ACTIVE;
+    return steps == KURT_BALL_COUNT - 1 ? KURT_BALLS_STATE_FINAL : KURT_BALLS_STATE_REWARD;
+}
+
+// From Kurt's yes on: the catches before it were never saved.
+static void KurtBalls_OnCatch(const struct SideQuestCatch *caught)
+{
+    if (!KurtBalls_IsAccepted() || KurtBalls_GetStepsGiven() >= KURT_BALL_COUNT)
+        return;
+    for (u32 i = 0; i < KURT_BALL_COUNT; i++)
+    {
+        if (caught->ball == sKurtBalls[i])
+            VarSet(VAR_SQ_KURT_BALLS, VarGet(VAR_SQ_KURT_BALLS) | (1 << i));
+    }
+}
+
+// Specials for Kurt (data/maps/AzaleaTown_KurtsHouse_hns/scripts.inc).
+void KurtBalls_GetScriptState(void)
+{
+    u32 steps = KurtBalls_GetStepsGiven();
+
+    gSpecialVar_Result = KurtBalls_GetState();
+    if (steps < KURT_BALL_COUNT)
+    {
+        gSpecialVar_0x8004 = steps;
+        gSpecialVar_0x8005 = sKurtBallPrizes[steps].item;
+        gSpecialVar_0x8006 = sKurtBallPrizes[steps].count;
+    }
+}
+
+void KurtBalls_Accept(void)
+{
+    VarSet(VAR_SQ_KURT_BALLS, VarGet(VAR_SQ_KURT_BALLS) | KB_ACCEPTED);
+}
+
+// VAR_0x8004: the step just handed over. Steps go in order, so this is a
+// check, not a choice: a stale 0x8004 can never skip or repeat one.
+void KurtBalls_MarkStepGiven(void)
+{
+    u32 steps = KurtBalls_GetStepsGiven();
+
+    if (gSpecialVar_0x8004 == steps && steps < KURT_BALL_COUNT)
+        VarSet(VAR_SQ_KURT_BALLS, (VarGet(VAR_SQ_KURT_BALLS) & ~(KB_STEPS_MASK << KB_STEPS_SHIFT)) | ((steps + 1) << KB_STEPS_SHIFT));
+}
+
+// gStringVar1 = the Balls still to use, two to a line and two lines to a page
+// ("LOVE BALL, LURE BALL,\nFRIEND BALL, ..."); VAR_RESULT = how many are done.
+void KurtBalls_BufferMissing(void)
+{
+    u8 *str = gStringVar1;
+    u32 missing = 0;
+
+    *str = EOS;
+    for (u32 i = 0; i < KURT_BALL_COUNT; i++)
+    {
+        if (KurtBalls_IsBallDone(i))
+            continue;
+        if (missing > 0)
+        {
+            *str++ = CHAR_COMMA;
+            if (missing % 4 == 0)
+            {
+                *str++ = CHAR_PROMPT_CLEAR;
+            }
+            else if (missing % 2 == 0)
+            {
+                *str++ = CHAR_NEWLINE;
+            }
+            else
+            {
+                *str++ = CHAR_SPACE;
+            }
+        }
+        str = StringCopy(str, GetItemName(sKurtBalls[i]));
+        missing++;
+    }
+    *str++ = CHAR_PERIOD;
+    *str = EOS;
+    gSpecialVar_Result = KurtBalls_CountDone();
+}
+
+// ---- H: Unown Report (layout in constants/side_quests.h) ----
+
+#define UR_STEPS_MASK 0x7
+#define UR_TOLD       (1 << 3)
+#define UR_FINAL_CAP  (1 << 4)
+
+STATIC_ASSERT(UNOWN_REPORT_STEP_COUNT <= UR_STEPS_MASK, UnownReportStepsFit);
+STATIC_ASSERT(UNOWN_REPORT_STEP_COUNT * UNOWN_REPORT_STEP_LETTERS == NUM_UNOWN_FORMS, UnownReportStepsCoverAllLetters);
+
+static const struct {
+    u16 item;
+    u8 count;
+} sUnownReportPrizes[UNOWN_REPORT_STEP_COUNT] =
+{
+    { ITEM_BOTTLE_CAP,      1 },
+    { ITEM_BOTTLE_CAP,      1 },
+    { ITEM_BOTTLE_CAP,      1 },
+    { ITEM_GOLD_BOTTLE_CAP, 1 }, // and the Choice Scarf, in the script
+};
+
+u32 UnownReport_GetStepsGiven(void)
+{
+    return VarGet(VAR_SQ_UNOWN_REPORT) & UR_STEPS_MASK;
+}
+
+// The letters the next prize needs; the last step's once every prize is given.
+u32 UnownReport_GetGoal(void)
+{
+    u32 steps = UnownReport_GetStepsGiven();
+
+    if (steps >= UNOWN_REPORT_STEP_COUNT)
+        steps = UNOWN_REPORT_STEP_COUNT - 1;
+    return (steps + 1) * UNOWN_REPORT_STEP_LETTERS;
+}
+
+u32 UnownReport_GetState(void)
+{
+    u32 steps = UnownReport_GetStepsGiven();
+
+    if (!FlagGet(FLAG_BADGE01_GET))
+        return UNOWN_REPORT_STATE_NOT_READY;
+    if (!(VarGet(VAR_SQ_UNOWN_REPORT) & UR_TOLD))
+        return UNOWN_REPORT_STATE_NEW;
+    if (steps >= UNOWN_REPORT_STEP_COUNT)
+        return UNOWN_REPORT_STATE_DONE;
+    if (SideQuests_CountUnownLetters() < UnownReport_GetGoal())
+        return UNOWN_REPORT_STATE_ACTIVE;
+    return steps == UNOWN_REPORT_STEP_COUNT - 1 ? UNOWN_REPORT_STATE_FINAL : UNOWN_REPORT_STATE_REWARD;
+}
+
+// Specials for the scientist (data/maps/RuinsOfAlph_Lab_hns/scripts.inc).
+void UnownReport_GetScriptState(void)
+{
+    u32 steps = UnownReport_GetStepsGiven();
+
+    gSpecialVar_Result = UnownReport_GetState();
+    if (steps < UNOWN_REPORT_STEP_COUNT)
+    {
+        gSpecialVar_0x8004 = steps;
+        gSpecialVar_0x8005 = sUnownReportPrizes[steps].item;
+        gSpecialVar_0x8006 = sUnownReportPrizes[steps].count;
+    }
+    ConvertIntToDecimalStringN(gStringVar1, SideQuests_CountUnownLetters(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// The last step hands over two items; the first is marked here so that a
+// bag full at the second does not give the first twice.
+void UnownReport_IsFinalCapGiven(void)
+{
+    gSpecialVar_Result = (VarGet(VAR_SQ_UNOWN_REPORT) & UR_FINAL_CAP) != 0;
+}
+
+void UnownReport_MarkFinalCapGiven(void)
+{
+    VarSet(VAR_SQ_UNOWN_REPORT, VarGet(VAR_SQ_UNOWN_REPORT) | UR_FINAL_CAP);
+}
+
+void UnownReport_MarkTold(void)
+{
+    VarSet(VAR_SQ_UNOWN_REPORT, VarGet(VAR_SQ_UNOWN_REPORT) | UR_TOLD);
+}
+
+// VAR_0x8004: the step just handed over (a check, as in KurtBalls_MarkStepGiven).
+void UnownReport_MarkStepGiven(void)
+{
+    u32 steps = UnownReport_GetStepsGiven();
+
+    if (gSpecialVar_0x8004 == steps && steps < UNOWN_REPORT_STEP_COUNT)
+        VarSet(VAR_SQ_UNOWN_REPORT, (VarGet(VAR_SQ_UNOWN_REPORT) & ~UR_STEPS_MASK) | (steps + 1));
+}
+
+// ---- I: Egg Survey (layout in constants/side_quests.h) ----
+
+#define ES_COUNT_MASK   0xF
+#define ES_STEPS_SHIFT  4
+#define ES_STEPS_MASK   0x7
+#define ES_ACCEPTED     (1 << 7)
+
+static const struct {
+    u8 eggs;
+    u16 item;
+    u8 count;
+} sEggSurveyPrizes[EGG_SURVEY_STEP_COUNT] =
+{
+    {  1, ITEM_BOTTLE_CAP, 1 },
+    {  3, ITEM_BOTTLE_CAP, 1 },
+    {  5, ITEM_BOTTLE_CAP, 1 },
+    {  7, ITEM_BOTTLE_CAP, 1 },
+    { EGG_SURVEY_GOAL, ITEM_OVAL_CHARM, 1 }, // the last: the final prize
+};
+
+STATIC_ASSERT(EGG_SURVEY_STEP_COUNT <= ES_STEPS_MASK, EggSurveyStepsFit);
+STATIC_ASSERT(EGG_SURVEY_GOAL <= ES_COUNT_MASK, EggSurveyCountFits);
+
+u32 EggSurvey_GetCount(void)
+{
+    return VarGet(VAR_SQ_EGG_SURVEY) & ES_COUNT_MASK;
+}
+
+u32 EggSurvey_GetStepsGiven(void)
+{
+    return (VarGet(VAR_SQ_EGG_SURVEY) >> ES_STEPS_SHIFT) & ES_STEPS_MASK;
+}
+
+// The ShouldEggHatch site of field_control_avatar.c, next to the game stat.
+void SideQuests_OnEggHatched(void)
+{
+    u32 var = VarGet(VAR_SQ_EGG_SURVEY);
+    u32 count = var & ES_COUNT_MASK;
+
+    SideQuestMarks_SetDirty();
+    if (!(var & ES_ACCEPTED) || count >= EGG_SURVEY_GOAL)
+        return;
+    VarSet(VAR_SQ_EGG_SURVEY, (var & ~ES_COUNT_MASK) | (count + 1));
+}
+
+u32 EggSurvey_GetState(void)
+{
+    u32 steps = EggSurvey_GetStepsGiven();
+
+    if (!(VarGet(VAR_SQ_EGG_SURVEY) & ES_ACCEPTED))
+        return EGG_SURVEY_STATE_NEW;
+    if (steps >= EGG_SURVEY_STEP_COUNT)
+        return EGG_SURVEY_STATE_DONE;
+    if (EggSurvey_GetCount() < sEggSurveyPrizes[steps].eggs)
+        return EGG_SURVEY_STATE_ACTIVE;
+    return steps == EGG_SURVEY_STEP_COUNT - 1 ? EGG_SURVEY_STATE_FINAL : EGG_SURVEY_STATE_REWARD;
+}
+
+// Specials for the grandson (data/maps/Route34_DayCare_hns/scripts.inc).
+void EggSurvey_GetScriptState(void)
+{
+    u32 steps = EggSurvey_GetStepsGiven();
+
+    gSpecialVar_Result = EggSurvey_GetState();
+    if (steps < EGG_SURVEY_STEP_COUNT)
+    {
+        gSpecialVar_0x8004 = steps;
+        gSpecialVar_0x8005 = sEggSurveyPrizes[steps].item;
+        gSpecialVar_0x8006 = sEggSurveyPrizes[steps].count;
+    }
+    ConvertIntToDecimalStringN(gStringVar1, EGG_SURVEY_GOAL - EggSurvey_GetCount(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+void EggSurvey_Accept(void)
+{
+    VarSet(VAR_SQ_EGG_SURVEY, VarGet(VAR_SQ_EGG_SURVEY) | ES_ACCEPTED);
+}
+
+// VAR_0x8004: the step just handed over (a check, as in KurtBalls_MarkStepGiven).
+void EggSurvey_MarkStepGiven(void)
+{
+    u32 steps = EggSurvey_GetStepsGiven();
+
+    if (gSpecialVar_0x8004 == steps && steps < EGG_SURVEY_STEP_COUNT)
+        VarSet(VAR_SQ_EGG_SURVEY, (VarGet(VAR_SQ_EGG_SURVEY) & ~(ES_STEPS_MASK << ES_STEPS_SHIFT)) | ((steps + 1) << ES_STEPS_SHIFT));
+}
+
+// ---- M: Safari Challenge (layout in constants/side_quests.h) ----
+
+#define SW_TARGETS_MASK 0xF
+#define SW_ACCEPTED     (1 << 4)
+#define SW_PRIZE_GIVEN  (1 << 5)
+
+// One Pokémon per area, the user's pick (29/11) from the area's land slots.
+static const struct {
+    u16 species;
+    u16 map;
+} sSafariTargets[SAFARI_TARGET_COUNT] =
+{
+    { SPECIES_BELDUM,   MAP_FUCHSIA_CITY_SAFARI_ZONE_BEACH_HNS },
+    { SPECIES_CASTFORM, MAP_FUCHSIA_CITY_SAFARI_ZONE_BRUSH_HNS },
+    { SPECIES_BAGON,    MAP_FUCHSIA_CITY_SAFARI_ZONE_CAVE_HNS },
+    { SPECIES_ABSOL,    MAP_FUCHSIA_CITY_SAFARI_ZONE_MOUNTAIN_HNS },
+};
+
+u16 SafariWarden_GetTargetSpecies(u32 index)
+{
+    return index < SAFARI_TARGET_COUNT ? sSafariTargets[index].species : SPECIES_NONE;
+}
+
+bool32 SafariWarden_IsTargetDone(u32 index)
+{
+    return index < SAFARI_TARGET_COUNT && (VarGet(VAR_SQ_SAFARI_WARDEN) >> index) & 1;
+}
+
+u32 SafariWarden_CountDone(void)
+{
+    u32 count = 0;
+
+    for (u32 i = 0; i < SAFARI_TARGET_COUNT; i++)
+        count += SafariWarden_IsTargetDone(i);
+    return count;
+}
+
+u32 SafariWarden_GetState(void)
+{
+    u32 var = VarGet(VAR_SQ_SAFARI_WARDEN);
+
+    if (!FlagGet(FLAG_DEFEATED_FUCHSIA_GYM))
+        return SAFARI_STATE_NOT_READY;
+    if (!(var & SW_ACCEPTED))
+        return SAFARI_STATE_NEW;
+    if (var & SW_PRIZE_GIVEN)
+        return SAFARI_STATE_DONE;
+    return SafariWarden_CountDone() >= SAFARI_TARGET_COUNT ? SAFARI_STATE_FINAL : SAFARI_STATE_ACTIVE;
+}
+
+// From the warden's yes on; the area is where the player stands when the Ball
+// closes (a Safari battle starts and ends on the map it began on).
+static void SafariWarden_OnCatch(const struct SideQuestCatch *caught)
+{
+    if (!(VarGet(VAR_SQ_SAFARI_WARDEN) & SW_ACCEPTED))
+        return;
+    for (u32 i = 0; i < SAFARI_TARGET_COUNT; i++)
+    {
+        if (caught->species == sSafariTargets[i].species
+         && gSaveBlock1Ptr->location.mapGroup == MAP_GROUP(sSafariTargets[i].map)
+         && gSaveBlock1Ptr->location.mapNum == MAP_NUM(sSafariTargets[i].map))
+            VarSet(VAR_SQ_SAFARI_WARDEN, VarGet(VAR_SQ_SAFARI_WARDEN) | (1 << i));
+    }
+}
+
+// Specials for the warden (data/maps/FuchsiaCity_SafariZoneEntrance_hns/scripts.inc).
+void SafariWarden_GetScriptState(void)
+{
+    gSpecialVar_Result = SafariWarden_GetState();
+    ConvertIntToDecimalStringN(gStringVar1, SafariWarden_CountDone(), STR_CONV_MODE_LEFT_ALIGN, 1);
+}
+
+void SafariWarden_Accept(void)
+{
+    VarSet(VAR_SQ_SAFARI_WARDEN, VarGet(VAR_SQ_SAFARI_WARDEN) | SW_ACCEPTED);
+}
+
+void SafariWarden_MarkPrizeGiven(void)
+{
+    VarSet(VAR_SQ_SAFARI_WARDEN, VarGet(VAR_SQ_SAFARI_WARDEN) | SW_PRIZE_GIVEN);
+}
+
+// ---- L: DexNav Census (layout in constants/side_quests.h) ----
+
+// Routes 29-46, in route order: the prize bits, the candy sizes and the quest
+// book's subquests all follow this index.
+static const u16 sCensusMaps[CENSUS_ROUTE_COUNT] =
+{
+    MAP_ROUTE29_HNS, MAP_ROUTE30_HNS, MAP_ROUTE31_HNS, MAP_ROUTE32_HNS, MAP_ROUTE33_HNS,
+    MAP_ROUTE34_HNS, MAP_ROUTE35_HNS, MAP_ROUTE36_HNS, MAP_ROUTE37_HNS, MAP_ROUTE38_HNS,
+    MAP_ROUTE39_HNS, MAP_ROUTE40_HNS, MAP_ROUTE41_HNS, MAP_ROUTE42_HNS, MAP_ROUTE43_HNS,
+    MAP_ROUTE44_HNS, MAP_ROUTE45_HNS, MAP_ROUTE46_HNS,
+};
+
+#define CENSUS_ROUTE_FIRST 29
+#define CENSUS_NO_HEADER   0xFFFF
+
+STATIC_ASSERT(CENSUS_ROUTE_COUNT == CENSUS_VAR_BITS + 2, CensusPrizeBitsFit);
+STATIC_ASSERT(ITEM_EXP_CANDY_XL - ITEM_EXP_CANDY_XS == (CENSUS_ROUTE_COUNT - 1) / CENSUS_CANDY_GROUP, CensusCandySizesMatchGroups);
+
+static u16 sCensusHeaderIds[CENSUS_ROUTE_COUNT];
+static bool8 sCensusHeadersFound;
+
+// The wild header of each route, found once. The species are read from it
+// every time, so the census follows the encounter tables, not a list kept here.
+static const struct WildPokemonHeader *GetCensusHeader(u32 index)
+{
+    if (!sCensusHeadersFound)
+    {
+        for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+            sCensusHeaderIds[i] = CENSUS_NO_HEADER;
+        for (u32 h = 0; gWildMonHeaders[h].mapGroup != MAP_GROUP(MAP_UNDEFINED); h++)
+        {
+            for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+            {
+                if (gWildMonHeaders[h].mapGroup == MAP_GROUP(sCensusMaps[i]) && gWildMonHeaders[h].mapNum == MAP_NUM(sCensusMaps[i]))
+                    sCensusHeaderIds[i] = h;
+            }
+        }
+        sCensusHeadersFound = TRUE;
+    }
+    return sCensusHeaderIds[index] == CENSUS_NO_HEADER ? NULL : &gWildMonHeaders[sCensusHeaderIds[index]];
+}
+
+// The wild randomizer (an option) changes what each slot gives. MAP BASED
+// keeps it fixed per map, area and slot (RandomizeWildEncounter's seed), so
+// the census lists what the player really meets there, as wild_encounter.c
+// makes it; without MAP BASED every encounter is drawn anew and there is no
+// list to complete (Census_IsBlockedByRandomizer, user 29/11, option A).
+static u32 GetCensusWildSpecies(u32 species, u32 index, enum WildPokemonArea area, u32 slot)
+{
+#if RANDOMIZER_AVAILABLE
+    species = RandomizeWildEncounter(species, MAP_NUM(sCensusMaps[index]), MAP_GROUP(sCensusMaps[index]), area, slot);
+#endif
+    return species;
+}
+
+static bool32 Census_IsBlockedByRandomizer(void)
+{
+#if RANDOMIZER_AVAILABLE
+    return RandomizerFeatureEnabled(RANDOMIZE_WILD_MON) && !gSaveBlock3Ptr->challengeSettings.tx_Random_MapBased;
+#else
+    return FALSE;
+#endif
+}
+
+// Every wild species of the route that the DexNav lists (grass and water, all
+// times of day; fishing, Rock Smash and the hidden ones left out). With
+// `species` set it only asks whether that one is there; otherwise it asks
+// whether every one is caught. Returns FALSE for a route with no species.
+static bool32 CensusScanRoute(u32 index, u32 species, bool32 *outAllCaught)
+{
+    const struct WildPokemonHeader *header = GetCensusHeader(index);
+    bool32 any = FALSE, allCaught = TRUE;
+
+    if (header != NULL)
+    {
+        for (u32 t = 0; t < TIMES_OF_DAY_COUNT; t++)
+        {
+            for (u32 area = 0; area < 2; area++)
+            {
+                const struct WildPokemonInfo *info = area == 0 ? header->encounterTypes[t].landMonsInfo : header->encounterTypes[t].waterMonsInfo;
+                u32 count = area == 0 ? LAND_WILD_COUNT : WATER_WILD_COUNT;
+
+                if (info == NULL)
+                    continue;
+                for (u32 i = 0; i < count; i++)
+                {
+                    u32 mon = GetCensusWildSpecies(info->wildPokemon[i].species, index, area == 0 ? WILD_AREA_LAND : WILD_AREA_WATER, i);
+
+                    if (mon == SPECIES_NONE)
+                        continue;
+                    any = TRUE;
+                    // Dex numbers, as completion counts them: a first catch
+                    // of another form of a listed species still finishes it.
+                    if (species != SPECIES_NONE && SpeciesToNationalPokedexNum(mon) == SpeciesToNationalPokedexNum(species))
+                    {
+                        if (outAllCaught != NULL)
+                            *outAllCaught = TRUE;
+                        return TRUE;
+                    }
+                    if (!GetSetPokedexFlag(SpeciesToNationalPokedexNum(mon), FLAG_GET_CAUGHT))
+                        allCaught = FALSE;
+                }
+            }
+        }
+    }
+    if (outAllCaught != NULL)
+        *outAllCaught = any && allCaught;
+    return any && species == SPECIES_NONE;
+}
+
+// Routes done as a bit mask. The quest book asks once per subquest row on
+// every redraw: the last scan is kept for the frame it was made in.
+static u32 sCensusDoneMask;
+static u32 sCensusDoneFrame;
+static bool8 sCensusDoneValid;
+
+static u32 GetCensusDoneMask(void)
+{
+    if (!sCensusDoneValid || sCensusDoneFrame != gMain.vblankCounter1)
+    {
+        sCensusDoneMask = 0;
+        for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+        {
+            bool32 all;
+
+            CensusScanRoute(i, SPECIES_NONE, &all);
+            if (all)
+                sCensusDoneMask |= 1 << i;
+        }
+        sCensusDoneFrame = gMain.vblankCounter1;
+        sCensusDoneValid = TRUE;
+    }
+    return sCensusDoneMask;
+}
+
+bool32 Census_IsRouteDone(u32 index)
+{
+    return index < CENSUS_ROUTE_COUNT && (GetCensusDoneMask() >> index) & 1;
+}
+
+bool32 Census_IsRouteCollected(u32 index)
+{
+    if (index >= CENSUS_ROUTE_COUNT)
+        return FALSE;
+    if (index < CENSUS_VAR_BITS)
+        return (VarGet(VAR_SQ_DEXNAV_CENSUS) >> index) & 1;
+    return FlagGet(index == CENSUS_VAR_BITS ? FLAG_SQ_CENSUS_PRIZE_16 : FLAG_SQ_CENSUS_PRIZE_17);
+}
+
+static void SetCensusCollected(u32 index)
+{
+    if (index < CENSUS_VAR_BITS)
+        VarSet(VAR_SQ_DEXNAV_CENSUS, VarGet(VAR_SQ_DEXNAV_CENSUS) | (1 << index));
+    else
+        FlagSet(index == CENSUS_VAR_BITS ? FLAG_SQ_CENSUS_PRIZE_16 : FLAG_SQ_CENSUS_PRIZE_17);
+}
+
+u32 Census_CountComplete(void)
+{
+    u32 count = 0, mask = GetCensusDoneMask();
+
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+        count += (mask >> i) & 1;
+    return count;
+}
+
+u32 Census_CountCollected(void)
+{
+    u32 count = 0;
+
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+        count += Census_IsRouteCollected(i);
+    return count;
+}
+
+// Complete and not collected yet: what Al owes the player.
+static u32 GetCensusPendingMask(void)
+{
+    u32 mask = GetCensusDoneMask(), pending = 0;
+
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+    {
+        if ((mask >> i) & 1 && !Census_IsRouteCollected(i))
+            pending |= 1 << i;
+    }
+    return pending;
+}
+
+u32 Census_CountPending(void)
+{
+    u32 mask = GetCensusPendingMask(), count = 0;
+
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+        count += (mask >> i) & 1;
+    return count;
+}
+
+// Smaller candy for the first routes, XL for the last (route index / 4).
+u16 Census_GetCandy(u32 index)
+{
+    return ITEM_EXP_CANDY_XS + index / CENSUS_CANDY_GROUP;
+}
+
+u32 Census_GetState(void)
+{
+    if (!FlagGet(FLAG_SYS_POKEDEX_GET) || VarGet(VAR_NEWBARKTOWN_LABSTATE) < JOHTO_DEX_LAB_STATE)
+        return CENSUS_STATE_NOT_READY;
+    if (FlagGet(FLAG_SQ_CENSUS_DONE))
+        return CENSUS_STATE_DONE;
+    // Before the offer too: Al explains instead of giving a task that cannot end.
+    if (Census_IsBlockedByRandomizer())
+        return CENSUS_STATE_RANDOM;
+    if (!FlagGet(FLAG_SQ_CENSUS_ACCEPTED))
+        return CENSUS_STATE_NEW;
+    switch (Census_CountPending())
+    {
+    case 0:
+        break;
+    case 1:
+        return CENSUS_STATE_REWARD;
+    default:
+        return CENSUS_STATE_REWARDS;
+    }
+    return Census_CountCollected() >= CENSUS_ROUTE_COUNT ? CENSUS_STATE_FINAL : CENSUS_STATE_ACTIVE;
+}
+
+void Census_GetScriptState(void)
+{
+    gSpecialVar_Result = Census_GetState();
+    gSpecialVar_0x8004 = Census_CountPending();
+    ConvertIntToDecimalStringN(gStringVar1, Census_CountCollected(), STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+void Census_Accept(void)
+{
+    FlagSet(FLAG_SQ_CENSUS_ACCEPTED);
+}
+
+// Whether the bag takes every item at once: they are added for real and taken
+// out again, so two items that need a slot each in a pocket with one left
+// are seen (CheckBagHasSpace checks one item at a time).
+// giveitem turns a prize into another item with the field item randomizer
+// (Std_ObtainItem), keyed on the map and on Al's local id: deterministic, so
+// the room is checked for the item the script will really give.
+static u16 GetCensusGivenItem(u16 item)
+{
+#if RANDOMIZER_AVAILABLE
+    if (RandomizerFeatureEnabled(RANDOMIZE_FIELD_ITEMS))
+        return RandomizeFoundItem(item, gSaveBlock1Ptr->location.mapNum, gSaveBlock1Ptr->location.mapGroup, gSpecialVar_LastTalked);
+#endif
+    return item;
+}
+
+static bool32 DoesBagTakeAll(const u16 *items, u32 count)
+{
+    u32 added = 0;
+    bool32 ok = TRUE;
+
+    while (added < count && AddBagItem(GetCensusGivenItem(items[added]), 1))
+        added++;
+    ok = added == count;
+    while (added > 0)
+        RemoveBagItem(GetCensusGivenItem(items[--added]), 1);
+    return ok;
+}
+
+static u32 sCensusClaimRoute;
+static bool8 sCensusClaimGold;
+
+// Collecting is one route at a time, lowest first, so the Gold Bottle Cap of
+// every sixth prize stays tied to the count of prizes collected.
+// VAR_0x8005 = the candy; the script gives it, a Bottle Cap, and a Gold Bottle
+// Cap if Census_GetClaimGold, then Census_MarkClaimed.
+void Census_PrepareClaim(void)
+{
+    u32 pending = GetCensusPendingMask();
+    u16 items[3];
+    u32 count = 0;
+
+    gSpecialVar_Result = CENSUS_CLAIM_NONE;
+    if (pending == 0)
+        return;
+    sCensusClaimRoute = 0;
+    while (!((pending >> sCensusClaimRoute) & 1))
+        sCensusClaimRoute++;
+    sCensusClaimGold = (Census_CountCollected() + 1) % CENSUS_GOLD_EVERY == 0;
+    items[count++] = Census_GetCandy(sCensusClaimRoute);
+    items[count++] = ITEM_BOTTLE_CAP;
+    if (sCensusClaimGold)
+        items[count++] = ITEM_GOLD_BOTTLE_CAP;
+    gSpecialVar_0x8005 = items[0];
+    gSpecialVar_Result = DoesBagTakeAll(items, count) ? CENSUS_CLAIM_OK : CENSUS_CLAIM_NO_ROOM;
+}
+
+void Census_GetClaimGold(void)
+{
+    gSpecialVar_Result = sCensusClaimGold;
+}
+
+void Census_MarkClaimed(void)
+{
+    SetCensusCollected(sCensusClaimRoute);
+    sCensusDoneValid = FALSE;
+}
+
+// The starter that stayed on Elm's table: Silver takes the one after the
+// player's (NewBarkTown_Lab_EventScript_PoliceEpisode hides its ball), so it is
+// the one before. VAR_STARTER_MON 0/1/2 = Chikorita/Cyndaquil/Totodile.
+static const u16 sCensusStarters[3] = { SPECIES_CHIKORITA, SPECIES_CYNDAQUIL, SPECIES_TOTODILE };
+
+static u32 GetCensusStarterIndex(void)
+{
+    return (VarGet(VAR_STARTER_MON) + 2) % 3;
+}
+
+// A Gold Bottle Cap goes with the Pokémon, and the script gives it after: the
+// room for it is checked here, before anything is handed over.
+void Census_CanGiveFinal(void)
+{
+    u16 cap = ITEM_GOLD_BOTTLE_CAP;
+
+    gSpecialVar_Result = DoesBagTakeAll(&cap, 1);
+}
+
+// The third starter, Lv. 5, from the ball Elm kept; random IVs and nature, a
+// chance of being shiny like any Pokémon. Randomized like every gift Pokémon.
+// VAR_RESULT = MON_GIVEN_TO_PARTY / _TO_PC / MON_CANT_GIVE; STR_VAR_1 and
+// VAR_TEMP_TRANSFERRED_SPECIES for Common_EventScript_GiftMon.
+void Census_GiveFinal(void)
+{
+    struct Pokemon mon;
+    u32 starter = GetCensusStarterIndex();
+    u16 species = sCensusStarters[starter];
+
+#if RANDOMIZER_AVAILABLE
+    if (RandomizerFeatureEnabled(RANDOMIZE_FIXED_MON))
+        species = RandomizeMon(RANDOMIZER_REASON_FIXED_ENCOUNTER, GetRandomizerOption(RANDOMIZER_OPTION_SPECIES_MODE), Random32(), species);
+#endif
+    VarSet(VAR_TEMP_TRANSFERRED_SPECIES, species);
+    StringCopy(gStringVar1, GetSpeciesName(species));
+    CreateRandomMon(&mon, species, 5);
+    gSpecialVar_Result = GiveScriptedMonToPlayer(&mon, PARTY_SIZE);
+    if (gSpecialVar_Result != MON_CANT_GIVE)
+    {
+        FlagSet(FLAG_SQ_CENSUS_DONE);
+        // The ball leaves Elm's table for good (the lab reads the flag on entry).
+        switch (starter)
+        {
+        case 0:
+            FlagSet(FLAG_HIDE_CHIKORITABALL);
+            break;
+        case 1:
+            FlagSet(FLAG_HIDE_CYNDAQUILBALL);
+            break;
+        default:
+            FlagSet(FLAG_HIDE_TOTODILEBALL);
+            break;
+        }
+    }
+}
+
+// The call comes at the next step after a catch (a battle cannot be
+// interrupted): the species was kept by the catch, and the routes it
+// completed are the ones that have it, are complete now and are not
+// collected. Species caught before do not count: only a new Pokédex entry
+// can finish a route.
+static u32 GetCensusCalledMask(void)
+{
+    u32 species = VarGet(VAR_SQ_DEXNAV_CALL), pending, called = 0;
+
+    if (species == SPECIES_NONE)
+        return 0;
+    pending = GetCensusPendingMask();
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+    {
+        if ((pending >> i) & 1 && CensusScanRoute(i, species, NULL))
+            called |= 1 << i;
+    }
+    return called;
+}
+
+// The step stops only for a call that has routes to tell: a species caught
+// on a route still incomplete is forgotten here, so it does not take the
+// step's Safari count, contest timer or match call.
+bool32 Census_ShouldCall(void)
+{
+    if (VarGet(VAR_SQ_DEXNAV_CALL) == SPECIES_NONE)
+        return FALSE;
+    if (FlagGet(FLAG_SQ_CENSUS_ACCEPTED) && !Census_IsBlockedByRandomizer() && GetCensusCalledMask() != 0)
+        return TRUE;
+    VarSet(VAR_SQ_DEXNAV_CALL, SPECIES_NONE);
+    return FALSE;
+}
+
+static void BufferCensusRoute(u8 *dest, u32 index)
+{
+    static const u8 sRoute[] = _("Route ");
+
+    dest = StringCopy(dest, sRoute);
+    ConvertIntToDecimalStringN(dest, CENSUS_ROUTE_FIRST + index, STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+// For the call: STR_VAR_1 = "Route 30", "Route 30 and Route 31", "Route 30,
+// Route 31 and Route 32", or "4 routes" past three (the text box is one line).
+// VAR_RESULT = how many the call is about; the species is forgotten.
+void Census_BufferCalledRoutes(void)
+{
+    u32 mask = GetCensusCalledMask(), count = 0, listed[CENSUS_ROUTE_COUNT];
+    u8 *dest = gStringVar1;
+
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+    {
+        if ((mask >> i) & 1)
+            listed[count++] = i;
+    }
+    VarSet(VAR_SQ_DEXNAV_CALL, SPECIES_NONE);
+    gSpecialVar_Result = count;
+    *dest = EOS; // gStringVar1 still holds the prize count from Census_GetScriptState
+    if (count > 3)
+    {
+        ConvertIntToDecimalStringN(dest, count, STR_CONV_MODE_LEFT_ALIGN, 2);
+        StringAppend(dest, COMPOUND_STRING(" routes"));
+        return;
+    }
+    for (u32 n = 0; n < count; n++)
+    {
+        if (n > 0)
+            StringAppend(dest, n == count - 1 ? COMPOUND_STRING(" and ") : COMPOUND_STRING(", "));
+        BufferCensusRoute(gStringVar2, listed[n]);
+        StringAppend(dest, gStringVar2);
+    }
+}
+
+// The Pokégear picks Al's message by flag (pokenav_match_call_data.c): the
+// flag is made to say whether prizes are waiting right before it reads it.
+void Census_RefreshDueFlag(void)
+{
+    if (!Census_IsBlockedByRandomizer() && Census_CountPending() > 0)
+        FlagSet(FLAG_SQ_CENSUS_DUE);
+    else
+        FlagClear(FLAG_SQ_CENSUS_DUE);
+}
+
+static void Census_OnCatch(const struct SideQuestCatch *caught)
+{
+    if (!FlagGet(FLAG_SQ_CENSUS_ACCEPTED) || !caught->newDexEntry)
+        return;
+    sCensusDoneValid = FALSE;
+    // Only a species that is in a route's list can have finished it.
+    for (u32 i = 0; i < CENSUS_ROUTE_COUNT; i++)
+    {
+        if (CensusScanRoute(i, caught->species, NULL))
+        {
+            VarSet(VAR_SQ_DEXNAV_CALL, caught->species);
+            return;
+        }
+    }
+}
+
+// ---- K: Ace Trainers (layout in constants/side_quests.h) ----
+
+#include "data/ace_trainer_routes.h"
+
+STATIC_ASSERT(ARRAY_COUNT(sAceRouteTrainers) < 256, AceRouteFirstFitsU8);
+STATIC_ASSERT(FLAG_SQ_ACE_PRIZE_START + ACE_ROUTE_COUNT - 1 <= ACE_TRAINER_FLAGS_END, AcePrizeFlagsFit);
+STATIC_ASSERT(ACE_ROUTE_COUNT < 63, AceCallRouteFitsSixBits);
+
+#define ACE_CALL_BITS 6
+#define ACE_CALL_MASK ((1 << ACE_CALL_BITS) - 1)
+
+// One prize per route, in sAceRouteNumbers order (user 30/11): the items the
+// game does not give anywhere else, then second copies of useful ones.
+static const u16 sAcePrizes[ACE_ROUTE_COUNT] =
+{
+    // Johto: 26, 27, 30-47
+    ITEM_TERRAIN_EXTENDER, ITEM_PUNCHING_GLOVE, ITEM_MUSCLE_BAND, ITEM_WIDE_LENS,
+    ITEM_METRONOME, ITEM_BINDING_BAND, ITEM_SHED_SHELL, ITEM_POWER_HERB,
+    ITEM_FLAME_ORB, ITEM_TOXIC_ORB, ITEM_AIR_BALLOON, ITEM_RED_CARD,
+    ITEM_EJECT_BUTTON, ITEM_EJECT_PACK, ITEM_SAFETY_GOGGLES, ITEM_PROTECTIVE_PADS,
+    ITEM_UTILITY_UMBRELLA, ITEM_THROAT_SPRAY, ITEM_BLUNDER_POLICY, ITEM_ROOM_SERVICE,
+    // Kanto: 1, 3, 4, 6, 8-15, 17-21, 25
+    ITEM_COVERT_CLOAK, ITEM_ABILITY_SHIELD, ITEM_BOOSTER_ENERGY, ITEM_HEAVY_DUTY_BOOTS,
+    ITEM_ROCKY_HELMET, ITEM_WEAKNESS_POLICY, ITEM_LEFTOVERS, ITEM_LIFE_ORB,
+    ITEM_CHOICE_SPECS, ITEM_CHOICE_SCARF, ITEM_FOCUS_SASH, ITEM_EXPERT_BELT,
+    ITEM_LIGHT_CLAY, ITEM_BLACK_SLUDGE, ITEM_ASSAULT_VEST, ITEM_EVIOLITE,
+    ITEM_CHOICE_BAND, ITEM_LOADED_DICE,
+};
+
+// The route a trainer stands on, or ACE_ROUTE_COUNT. Rematch ids are not in
+// the table: only the first win against a trainer counts (its base flag).
+static u32 GetAceRouteOfTrainer(u32 trainerId)
+{
+    for (u32 i = 0; i < ACE_ROUTE_COUNT; i++)
+    {
+        for (u32 t = sAceRouteFirst[i]; t < sAceRouteFirst[i + 1]; t++)
+        {
+            if (sAceRouteTrainers[t] == trainerId)
+                return i;
+        }
+    }
+    return ACE_ROUTE_COUNT;
+}
+
+static u32 CountAceRouteLeft(u32 index)
+{
+    u32 left = 0;
+
+    for (u32 t = sAceRouteFirst[index]; t < sAceRouteFirst[index + 1]; t++)
+        left += !HasTrainerBeenFought(sAceRouteTrainers[t]);
+    return left;
+}
+
+bool32 AceTrainers_IsRouteDone(u32 index)
+{
+    return index < ACE_ROUTE_COUNT && CountAceRouteLeft(index) == 0;
+}
+
+bool32 AceTrainers_IsRouteCollected(u32 index)
+{
+    return index < ACE_ROUTE_COUNT && FlagGet(FLAG_SQ_ACE_PRIZE_START + index);
+}
+
+static bool32 IsAceRoutePending(u32 index)
+{
+    return AceTrainers_IsRouteDone(index) && !AceTrainers_IsRouteCollected(index);
+}
+
+u32 AceTrainers_CountTrainersLeft(void)
+{
+    u32 left = 0;
+
+    for (u32 i = 0; i < ACE_ROUTE_COUNT; i++)
+        left += CountAceRouteLeft(i);
+    return left;
+}
+
+u32 AceTrainers_CountCollected(void)
+{
+    u32 count = 0;
+
+    for (u32 i = 0; i < ACE_ROUTE_COUNT; i++)
+        count += AceTrainers_IsRouteCollected(i);
+    return count;
+}
+
+u32 AceTrainers_CountPending(void)
+{
+    u32 count = 0;
+
+    for (u32 i = 0; i < ACE_ROUTE_COUNT; i++)
+        count += IsAceRoutePending(i);
+    return count;
+}
+
+u32 AceTrainers_GetState(void)
+{
+    if (!FlagGet(FLAG_SYS_POKENAV_GET))
+        return ACE_STATE_NOT_READY;
+    if (!FlagGet(FLAG_SQ_ACE_ACCEPTED))
+        return ACE_STATE_NEW;
+    if (AceTrainers_CountCollected() >= ACE_ROUTE_COUNT)
+        return ACE_STATE_DONE;
+    return AceTrainers_CountPending() > 0 ? ACE_STATE_REWARD : ACE_STATE_ACTIVE;
+}
+
+void AceTrainers_GetScriptState(void)
+{
+    u32 left = AceTrainers_CountTrainersLeft();
+
+    gSpecialVar_Result = AceTrainers_GetState();
+    gSpecialVar_0x8004 = AceTrainers_CountPending();
+    gSpecialVar_0x8005 = left; // "1 TRAINER" has its own line
+    ConvertIntToDecimalStringN(gStringVar1, left, STR_CONV_MODE_LEFT_ALIGN, 3);
+}
+
+void AceTrainers_Accept(void)
+{
+    FlagSet(FLAG_SQ_ACE_ACCEPTED);
+    // Trainers beaten before do count (retroactive), but the call is only for
+    // a route finished from now on.
+    VarSet(VAR_SQ_ACE_CALL, 0);
+}
+
+static void BufferAceRoute(u8 *dest, u32 index)
+{
+    dest = StringCopy(dest, COMPOUND_STRING("Route "));
+    ConvertIntToDecimalStringN(dest, sAceRouteNumbers[index], STR_CONV_MODE_LEFT_ALIGN, 2);
+}
+
+static u32 sAceClaimRoute;
+
+// One route at a time, Johto first: VAR_0x8005 = the item, VAR_0x8008 = the
+// caps that go with it, STR_VAR_1 = the route. The bag must take all of it
+// (DoesBagTakeAll, the same randomizer-aware probe as the census) or nothing
+// is given; the script gives the items, then AceTrainers_MarkClaimed.
+void AceTrainers_PrepareClaim(void)
+{
+    u16 items[3];
+    u32 count = 0, collected = AceTrainers_CountCollected(), caps = ACE_CAPS_NONE;
+
+    gSpecialVar_Result = ACE_CLAIM_NONE;
+    for (sAceClaimRoute = 0; sAceClaimRoute < ACE_ROUTE_COUNT; sAceClaimRoute++)
+    {
+        if (IsAceRoutePending(sAceClaimRoute))
+            break;
+    }
+    if (sAceClaimRoute >= ACE_ROUTE_COUNT)
+        return;
+    items[count++] = sAcePrizes[sAceClaimRoute];
+    if ((collected + 1) % ACE_CAP_EVERY == 0)
+    {
+        items[count++] = ITEM_BOTTLE_CAP;
+        caps |= ACE_CAPS_BOTTLE;
+    }
+    if (collected + 1 == ACE_ROUTE_COUNT)
+    {
+        items[count++] = ITEM_GOLD_BOTTLE_CAP;
+        caps |= ACE_CAPS_GOLD;
+    }
+    gSpecialVar_0x8005 = items[0];
+    gSpecialVar_0x8008 = caps;
+    BufferAceRoute(gStringVar1, sAceClaimRoute);
+    gSpecialVar_Result = DoesBagTakeAll(items, count) ? ACE_CLAIM_OK : ACE_CLAIM_NO_ROOM;
+}
+
+void AceTrainers_MarkClaimed(void)
+{
+    if (sAceClaimRoute < ACE_ROUTE_COUNT)
+        FlagSet(FLAG_SQ_ACE_PRIZE_START + sAceClaimRoute);
+}
+
+#define ACE_CALL_SLOTS 2 // 6-bit slots in the 16-bit var
+
+// Adds a route to the pending call, lowest slot first, once. A call still
+// waiting is kept: a trainer can spot the player on the step that would have
+// made it (CheckForTrainersWantingBattle runs before the step scripts), and
+// that second battle must not erase the first route. Past two routes the
+// extra one gets no call (its prize stays in the book and the Pokégear).
+static void AddAceCallRoute(u32 index)
+{
+    u32 packed = VarGet(VAR_SQ_ACE_CALL);
+
+    for (u32 slot = 0; slot < ACE_CALL_SLOTS; slot++)
+    {
+        u32 shift = slot * ACE_CALL_BITS, value = (packed >> shift) & ACE_CALL_MASK;
+
+        if (value == index + 1)
+            return;
+        if (value == 0)
+        {
+            VarSet(VAR_SQ_ACE_CALL, packed | ((index + 1) << shift));
+            return;
+        }
+    }
+}
+
+// From SetBattledTrainersFlags (battle_setup.c), after a won trainer battle:
+// the routes of the two opponents are kept for the call at the next step
+// (a battle cannot be interrupted).
+void SideQuests_OnTrainerDefeated(u16 trainerA, u16 trainerB)
+{
+    u32 route;
+
+    if (!FlagGet(FLAG_SQ_ACE_ACCEPTED))
+        return;
+    route = GetAceRouteOfTrainer(trainerA);
+    if (route < ACE_ROUTE_COUNT && IsAceRoutePending(route))
+        AddAceCallRoute(route);
+    route = trainerB != TRAINER_NONE ? GetAceRouteOfTrainer(trainerB) : ACE_ROUTE_COUNT;
+    if (route < ACE_ROUTE_COUNT && IsAceRoutePending(route))
+        AddAceCallRoute(route);
+}
+
+// The step stops only when there is a route to tell (the battle already
+// checked it, a stale value from a reload is checked again).
+bool32 AceTrainers_ShouldCall(void)
+{
+    u32 packed = VarGet(VAR_SQ_ACE_CALL);
+
+    if (packed == 0)
+        return FALSE;
+    if (FlagGet(FLAG_SQ_ACE_ACCEPTED))
+    {
+        for (; packed != 0; packed >>= ACE_CALL_BITS)
+        {
+            u32 index = (packed & ACE_CALL_MASK) - 1;
+
+            if (index < ACE_ROUTE_COUNT && IsAceRoutePending(index))
+                return TRUE;
+        }
+    }
+    VarSet(VAR_SQ_ACE_CALL, 0);
+    return FALSE;
+}
+
+// For the call: STR_VAR_1 = "Route 30" or "Route 30 and Route 31", in the
+// order they were finished. VAR_RESULT = how many; the var is cleared.
+void AceTrainers_BufferCalledRoutes(void)
+{
+    u32 packed = VarGet(VAR_SQ_ACE_CALL), count = 0;
+    u8 *dest = gStringVar1;
+
+    VarSet(VAR_SQ_ACE_CALL, 0);
+    *dest = EOS;
+    for (; packed != 0; packed >>= ACE_CALL_BITS)
+    {
+        u32 index = (packed & ACE_CALL_MASK) - 1;
+
+        if (index >= ACE_ROUTE_COUNT || !IsAceRoutePending(index))
+            continue;
+        if (count++ > 0)
+            StringAppend(dest, COMPOUND_STRING(" and "));
+        BufferAceRoute(gStringVar2, index);
+        StringAppend(dest, gStringVar2);
+    }
+    gSpecialVar_Result = count;
+}
+
+// The Pokégear picks the message by flag (pokenav_match_call_data.c); its
+// last line, where to collect, is STR_VAR_3: Cara's Vermilion is named only
+// once the player has been there (user 30/11).
+void AceTrainers_RefreshDueFlag(void)
+{
+    if (AceTrainers_CountPending() > 0)
+        FlagSet(FLAG_SQ_ACE_DUE);
+    else
+        FlagClear(FLAG_SQ_ACE_DUE);
+    if (FlagGet(FLAG_VISITED_VERMILION_CITY))
+        StringCopy(gStringVar3, COMPOUND_STRING("Come to CHERRYGROVE or\nVERMILION to pick them up!"));
+    else
+        StringCopy(gStringVar3, COMPOUND_STRING("Come to CHERRYGROVE\nto pick them up!"));
+}
+
+// The SAVE_VERSION 17 step: K's flags and its call var, never written before.
+void SideQuests_ClearAceTrainerState(void)
+{
+#if IS_HNS
+    for (u32 flag = FLAG_SQ_ACE_ACCEPTED; flag <= ACE_TRAINER_FLAGS_END; flag++)
+        FlagClear(flag);
+    VarSet(VAR_SQ_ACE_CALL, 0);
+#endif
+}
+
+void SideQuests_OnCatch(const struct SideQuestCatch *caught)
+{
+    SideQuestMarks_SetDirty();
+    RecordUnownLetter(caught->species, caught->personality);
+    ThrowMaster_OnCatch(caught);
+    KurtBalls_OnCatch(caught);
+    SafariWarden_OnCatch(caught);
+    Census_OnCatch(caught);
+}

@@ -3,8 +3,162 @@
 One section per release, newest first. The release workflow publishes the
 section whose heading is the version being released (`## 2.0.6.PLUS.3` for
 tag `v2.0.6.PLUS.3`) as the release notes, and refuses to run without one:
-add the section before releasing. Feature details live in the tables of
-[`README.md`](README.md).
+add the section before releasing. This file has the full detail of every
+feature; [`README.md`](README.md) is the short tour for players.
+
+## 2.0.6.PLUS.13
+
+### Added
+- **Side quest "Throw Master"**: a Camper on Route 36, just outside Violet
+  City, sets three tests of Ball throwing, counted from the moment you
+  accept: catch 10 Pokémon before they notice you, 5 with a Ball thrown from
+  5 tiles away, and 3 while they are on the water (from the shore or from
+  Surf). Each test done earns 10 Quick, Ultra or Dive Balls; all three, the
+  **Catching Charm**. With OVERWORLD CATCH off only the first test can be
+  done: a catch in battle on the first turn with a Poké, Great or Ultra Ball
+  counts as unseen. The quest appears in the quest book once accepted.
+- **Side quest "Ninja School"**: a student of Janine's, outside the Fuchsia
+  Gym, challenges you to start 5 battles by touching a wild Pokémon that has
+  not noticed you. Wild Pokémon that saw you first, or that you sent a
+  Pokémon at, do not count. The prize is a **Focus Sash**. It appears in the
+  quest book once accepted.
+- **Side quest "Eevee in the Sun"**: once you have been all the way down Red's
+  Path, the old lady of the Celadon Mansion tells of the Eevee she once gave
+  to a Trainer and asks to see an Umbreon. Show her one (from your party) and
+  she gives you her last Eevee, Lv5, already very fond of you.
+- **Side quest "Hyper Training"**: a black belt outside the Saffron Dojo wants
+  to see a Lv. 100 Pokémon and gives you a **Gold Bottle Cap** for it. After
+  that he does Hyper Training on Lv. 100 Pokémon: the first time free, on
+  every stat; then a **Bottle Cap** for one stat, a **Gold Bottle Cap** for
+  all of them. He sells no caps. Only with PLAYER IVs at the normal setting:
+  with any other he turns you away and the quest stays out of the book.
+- **Side quest "Oak's Starters"**: in his lab in Pallet Town, Professor Oak
+  tells you what became of the starters Red left in his care. Once you have
+  won 3, 5 and 7 challenges of Red's Path he offers you, one at a time, a
+  Bulbasaur (Lv. 5), a Squirtle (Lv. 10) and a Charmander (Lv. 5), all with
+  OAK as the Original Trainer (ID No. 15196). If you say no he asks again next
+  time; with a full party the starter goes to the PC. The quest shows up in the
+  quest book once he has told the first story.
+- **Side quest "The Johto Pokédex"**: once you are back at the lab with the
+  Pokédex, Professor Elm asks how many Pokémon you have caught. At 50, 100,
+  150, 200 and 250 Pokémon caught in the Johto Pokédex he hands over 10 Ultra
+  Balls, a Bottle Cap, 2 Exp. Candies XL, 2 Bottle Caps and 3 Rare Candies;
+  for the whole Johto Pokédex (282), the **Shiny Charm**. Past more than one
+  step at once, the prizes come one after the other.
+- **Side quest "Type Collector"**: a new aide in Elm's lab studies how
+  Pokémon are spread across the types, and asks for your help once you have
+  the Pokédex. For every type with at least five
+  species caught in your Pokédex (a dual type counts for both, a regional
+  form for its own types) the aide gives you a **Bottle Cap**; with all 18 types,
+  4 **Gold Bottle Caps**. One line per type in the quest book.
+- **Side quest "Kurt's Balls"**: once the Slowpoke Well is done, Kurt in
+  Azalea Town challenges you to catch a Pokémon with each of his seven Balls
+  (Love, Lure, Friend, Heavy, Moon, Fast, Level), counted from the moment you
+  accept, in battle or with a Ball thrown on the map. Each new Ball earns a
+  prize: Bottle Caps, 5 Quick Balls, 5 Premier Balls and, with all seven,
+  5 **Dream Balls**. One line per Ball in the quest book.
+- **Side quest "Unown Report"**: after the Zephyr Badge, a scientist in the
+  Ruins of Alph lab asks for help cataloguing Unown forms. At 7, 14, 21 and
+  28 different forms caught he gives a **Bottle Cap**; with all 28, a
+  **Gold Bottle Cap** and a **Choice Scarf**. Forms you already caught count.
+- **Side quest "Egg Survey"**: the grandson of the Day Care couple (Route 34)
+  asks for the data of 10 hatched Eggs, counted from the moment you accept.
+  At 1, 3, 5 and 7 Eggs he gives a **Bottle Cap**; at 10, the **Oval Charm**.
+  It appears in the quest book once accepted.
+- **Side quest "Safari Challenge"**: after the Soul Badge, a warden in the
+  Safari Zone entrance (Fuchsia City) asks you to catch four Pokémon, one in
+  each area: **Beldum** on the beach, **Castform** in the brush, **Bagon** in
+  the cave and **Absol** on the mountain (a catch in another area does not
+  count). All four earn a **Gold Bottle Cap**. It appears in the quest book
+  once accepted, with one line per Pokémon.
+- **Side quest "DexNav Census"**: once you have the Pokédex and Elm's lab is
+  done, Elm's aide Al wanders outside in New Bark Town and asks you to help
+  him survey the wild Pokémon of Johto's routes (29 to 46). Say yes and his
+  number goes into the POKéGEAR. A route is done once every wild Pokémon the
+  DexNav lists there (grass and water, day and night) is caught in your
+  Pokédex; ones you caught before count. When a catch finishes a route Al
+  calls you at your next step (one call lists every route it finished), and
+  you can call him from the POKéGEAR to ask whether prizes are waiting. Each
+  route gives an **Exp. Candy** (XS for the first four routes up to XL for
+  the last two) and a **Bottle Cap**, and every sixth prize a **Gold Bottle
+  Cap** besides. Once all 18 prizes are collected he gives you the third
+  starter of Elm's lab (Lv. 5, it can be shiny; its Poké Ball leaves the lab)
+  and one more **Gold Bottle Cap**. The quest book lists the 18 routes.
+  With the wild Pokémon randomizer and MAP BASED on, the routes list the
+  randomized Pokémon you really meet there; with the randomizer fully random
+  there is nothing fixed to survey and Al says so.
+- **Side quest "The strongest of all"**: once you have the POKéGEAR, an Ace
+  Trainer wandering in Cherrygrove City (and his colleague in Vermilion City)
+  invites you to a POKéMON LEAGUE challenge: beat every Trainer on every route
+  of Johto and Kanto (38 routes, 171 Trainers). Say yes and their number goes
+  into the POKéGEAR. Trainers you beat before count. When a battle beats the
+  last Trainer of a route he calls you at your next step, and you can call him
+  to ask whether prizes are waiting. Each route gives a held item, collected
+  from either of the two: 29 that the game gives nowhere else (Air Balloon,
+  Assault Vest, Booster Energy, Choice Band, Eviolite, Heavy-Duty Boots,
+  Rocky Helmet, Weakness Policy and more) and second copies of Leftovers,
+  Life Orb, Choice Specs, Choice Scarf, Focus Sash, Expert Belt, Light Clay,
+  Black Sludge and Loaded Dice; a **Bottle Cap** every fifth prize and a
+  **Gold Bottle Cap** with the last. The quest book lists the 38 routes.
+- **Quest marks**: the "!" bubble Trainers show when they spot you, in red,
+  stays over every character who has one of the side quests above to offer,
+  until you accept it; a blue one while a prize waits to be collected from
+  them. Eevee in the Sun and Hyper Training turn
+  blue when an Umbreon or a Lv. 100 Pokémon is in your party.
+- **Bottle Cap seller**: a Hiker in Victory Road, just before the way out to
+  the Indigo Plateau, sells Bottle Caps (₽20,000) and Gold Bottle Caps
+  (₽60,000) to pay for his trip to Galar.
+- **Critical captures with the Catching Charm**: with the charm in the bag a
+  Ball can now land a critical capture, in battle and when thrown on the
+  map: a single shake decides the catch. The more Pokémon species you have
+  caught, out of all those Heart & Soul has, the more often it happens.
+  Without the charm nothing changes.
+  EASY CATCH and the Master Ball skip it, as their catch is already certain.
+
+### Changed
+- **TcloneR: the Ball always holds on a Trainer's Pokémon**: whenever the
+  TcloneR lets you throw (it is in the bag, an ordinary Trainer battle), the
+  catch is certain, like a Master Ball: three shakes and it is yours. Wild
+  battles are unchanged.
+- **Fewer wild Pokémon on the map, renewed more often**: with OVERWORLD
+  CATCH on, at most 3 on land (was 4) and 2 in the Safari Zone (was 3);
+  water and caves stay at 2. When the area is full one of them is replaced
+  every 6 seconds instead of 8, so new faces still come along. A save made
+  with more on the map loses the extra one a moment after loading (shiny
+  ones always stay).
+- **Shiny healthbox under the dark theme**: now dark like the other boxes,
+  with a gold border (Gen 3 skin) or gold lines (Gen 4 skin) to tell it is
+  shiny. It was a bright gold box under white text, hard to read.
+
+### Fixed
+- **FRB on the Gen 4 battle UI**: a frostbitten Pokémon showed BRN on its
+  healthbox with the Gen 4 skin (the colour was already the frostbite one).
+- **Aspear Berry and Ice Heal descriptions**: they said "defrosts"; in this
+  game frostbite replaces freeze, so they now say they heal frostbite.
+- **Shiny healthbox on level-up**: for a moment after the level-up flash
+  the box of a shiny Pokémon went back to the normal palette.
+- **"Already knows four moves" under the dark theme** (SwSh party screen):
+  the message box had no frame and its text came out hollow and hard to
+  read. Under the dark theme the party screen's messages now use the same
+  framed box as every other dark message. The light theme is unchanged.
+- **Catch notes**: between one note and the one under it a row of the map
+  showed through (the frame's bottom edge ends in transparent pixels). The
+  notes now join with no gap, with every frame.
+- **Night after the TcloneR scientist leaves**: at night, once he walked off
+  (Goldenrod and every other place he appears) the whole town stayed darker
+  than the night until you went through a door.
+- **Unown A caught on the map**: an Unown A met on the map (thrown at or
+  walked into) became another letter once caught. It stays an A now.
+
+### Notes
+- **Save format 16**: the game now remembers which Unown letters you have
+  caught, for a coming side quest. Loading an older save counts the Unown
+  already in your party and PC.
+- **ARCEUS FORMULAS and one-hit KOs**: checked, not a bug. The damage the
+  game deals matches the formula exactly; with Pokémon of the same level a
+  neutral STAB move takes 2-3 hits (3-4 with the classic formula) and a
+  super-effective one often only 1 from mid game on, as in Legends: Arceus.
+  Kept as it is.
 
 ## 2.0.6.PLUS.12
 
@@ -517,65 +671,6 @@ ones switched on and finished (DexNav, move relearner, type icons).
 
 # pokeemerald-expansion changelogs
 
-Inherited from upstream, for the engine this fork is built on.
-
-### 1.10.x
-- **[Version 1.10.2](docs/changelogs/1.10.x/1.10.2.md) - 🧹 Bugfix Release**
-- **[Version 1.10.1](docs/changelogs/1.10.x/1.10.1.md) - 🧹 Bugfix Release**
-- **[Version 1.10.0](docs/changelogs/1.10.x/1.10.0.md) - ✨ Feature Release**
-
-### 1.9.x
-- **[Version 1.9.4](docs/changelogs/1.9.x/1.9.4.md) - 🧹 Bugfix Release**
-- **[Version 1.9.3](docs/changelogs/1.9.x/1.9.3.md) - 🧹 Bugfix Release**
-- **[Version 1.9.2](docs/changelogs/1.9.x/1.9.2.md) - 🧹 Bugfix Release**
-- **[Version 1.9.1](docs/changelogs/1.9.x/1.9.1.md) - 🧹 Bugfix Release**
-- **[Version 1.9.0](docs/changelogs/1.9.x/1.9.0.md) - ✨ Feature Release**
-
-### 1.8.x
-- **[Version 1.8.6](docs/changelogs/1.8.x/1.8.6.md) - 🧹 Bugfix Release**
-- **[Version 1.8.5](docs/changelogs/1.8.x/1.8.5.md) - 🧹 Bugfix Release**
-- **[Version 1.8.4](docs/changelogs/1.8.x/1.8.4.md) - 🧹 Bugfix Release**
-- **[Version 1.8.3](docs/changelogs/1.8.x/1.8.3.md) - 🧹 Bugfix Release**
-- **[Version 1.8.2](docs/changelogs/1.8.x/1.8.2.md) - 🧹 Bugfix Release**
-- **[Version 1.8.1](docs/changelogs/1.8.x/1.8.1.md) - 🔥 HOTFIX Release**
-- **[Version 1.8.0](docs/changelogs/1.8.x/1.8.0.md) - ✨ Feature Release**
-
-### 1.7.x
-- **[Version 1.7.4](docs/changelogs/1.7.x/1.7.4.md) - 🧹 Bugfix Release**
-- **[Version 1.7.3](docs/changelogs/1.7.x/1.7.3.md) - 🧹 Bugfix Release**
-- **[Version 1.7.2](docs/changelogs/1.7.x/1.7.2.md) - 🧹 Bugfix Release**
-- **[Version 1.7.1](docs/changelogs/1.7.x/1.7.1.md) - 🧹 Bugfix Release**
-- **[Version 1.7.0](docs/changelogs/1.7.x/1.7.0.md) - ✨ Feature Release**
-
-### 1.6.x
-- **[Version 1.6.2](docs/changelogs/1.6.x/1.6.2.md) - 🧹 Bugfix Release**
-- **[Version 1.6.1](docs/changelogs/1.6.x/1.6.1.md) - 🔥 HOTFIX Release**
-- **[Version 1.6.0](docs/changelogs/1.6.x/1.6.0.md) - ✨ Feature Release**
-
-### 1.5.x
-- **[Version 1.5.3](docs/changelogs/1.5.x/1.5.3.md) - 🔥 HOTFIX Release**
-- **[Version 1.5.2](docs/changelogs/1.5.x/1.5.2.md) - 🧹 Bugfix Release**
-- **[Version 1.5.1](docs/changelogs/1.5.x/1.5.1.md) - 🧹 Bugfix Release**
-- **[Version 1.5.0](docs/changelogs/1.5.x/1.5.0.md) - ✨ Feature Release**
-
-### 1.4.x
-- **[Version 1.4.3](docs/changelogs/1.4.x/1.4.3.md) - 🧹 Bugfix Release**
-- **[Version 1.4.2](docs/changelogs/1.4.x/1.4.2.md) - 🧹 Bugfix Release**
-- **[Version 1.4.1](docs/changelogs/1.4.x/1.4.1.md) - 🔥 HOTFIX Release**
-- **[Version 1.4.0](docs/changelogs/1.4.x/1.4.0.md) - ✨ Feature Release**
-
-### 1.3.x
-- **[Version 1.3.0](docs/changelogs/1.3.x/1.3.0.md) - ✨ Feature Release**
-
-### 1.2.x
-- **[Version 1.2.0](docs/changelogs/1.2.x/1.2.0.md) - ✨ Feature Release**
-
-### 1.1.x
-- **[Version 1.1.1](docs/changelogs/1.1.x/1.1.1.md) - 🧹 Bugfix Release**
-- **[Version 1.1.0](docs/changelogs/1.1.x/1.1.0.md) - ✨ Feature Release**
-
-### 1.0.x
-- **[Version 1.0.0](docs/changelogs/1.0.x/1.0.0.md) - ✨ Feature Release**
-
-### Pre-1.0.x:
-- **[Version 0.9.0](docs/changelogs/0.9.x/0.9.0.md) - 🦕 Retroactive Version**
+The engine's own changelogs, inherited from upstream, are in
+[`docs/changelogs/`](docs/changelogs/). This fork is built on
+pokeemerald-expansion **1.15.2**.

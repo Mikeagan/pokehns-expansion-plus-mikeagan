@@ -17,6 +17,7 @@
 #include "constants/game_stat.h"
 #include "constants/rematches.h"
 #include "event_data.h"
+#include "side_quests.h"
 
 static u16 CalculateChecksum(void *, u16);
 static bool8 ReadFlashSector(u8, struct SaveSector *);
@@ -121,6 +122,10 @@ STATIC_ASSERT(offsetof(struct QuestLogSaveData, seenHigh) == 24, QuestLogSeenHig
 STATIC_ASSERT(sizeof(struct QuestLogSaveData) == 32, QuestLogSaveDataSize);
 // And for the strip menu's icon order (SAVE_VERSION 14).
 STATIC_ASSERT(offsetof(struct SaveBlock3, stripMenuOrder) == 92, SaveBlock3StripMenuOrderOffset);
+// And for the extra options (SAVE_VERSION 15).
+STATIC_ASSERT(offsetof(struct SaveBlock3, extraOptions) == 96, SaveBlock3ExtraOptionsOffset);
+// And for the Unown letters caught (SAVE_VERSION 16).
+STATIC_ASSERT(offsetof(struct SaveBlock3, unownLettersCaught) == 100, SaveBlock3UnownLettersOffset);
 // (sizeof(struct SoundAndFieldOptions) is 4, not 1: -mabi=apcs-gnu rounds every
 // struct up to a word. Harmless, but it is why this is not asserted.) Appending
 // must not push SaveBlock3 out of sector 0's 116-byte tail.
@@ -1138,6 +1143,48 @@ u8 LoadGameSave(u8 saveType)
         // to be a valid order would silently shuffle the menu.
         memset(gSaveBlock3Ptr->stripMenuOrder, 0, sizeof(gSaveBlock3Ptr->stripMenuOrder));
         gSaveBlock1Ptr->saveVersion = 14;
+    }
+    if (gSaveBlock1Ptr->saveVersion < 15)
+    {
+        // OVERWORLD CATCH reuses the old TRAINER CATCH bit, and 1 would switch
+        // the overworld catching off. The version 9 step already clears it and
+        // no build since has written it, but a save that had TRAINER CATCH on
+        // reads 1 there (one did, written by a version 8 build), so this does
+        // not lean on that. Zero is ON, the default.
+        gSaveBlock3Ptr->challengeSettings.noOverworldCatch = FALSE;
+        // extraOptions was appended to SaveBlock3, after the strip menu's
+        // order: in an older save it holds whatever was in the sector buffer.
+        memset(&gSaveBlock3Ptr->extraOptions, 0, sizeof(gSaveBlock3Ptr->extraOptions));
+#if IS_HNS
+        // The move relearner's paid-for flags took FLAG_UNUSED_36/37, which no
+        // released build wrote but which are not provably clear in every save:
+        // a stray one would give away a Move Master's service for free.
+        FlagClear(FLAG_EGG_MOVES_UNLOCKED);
+        FlagClear(FLAG_TUTOR_MOVES_UNLOCKED);
+#endif
+        gSaveBlock1Ptr->saveVersion = 15;
+    }
+    if (gSaveBlock1Ptr->saveVersion < 16)
+    {
+        // The Unown letters were appended to SaveBlock3, after extraOptions:
+        // in an older save they hold whatever was in the sector buffer. The
+        // letters the player has in the party and the PC are counted as
+        // caught, so a save that already went to the Ruins of Alph keeps them.
+        gSaveBlock3Ptr->unownLettersCaught = 0;
+        SideQuests_SeedUnownLetters();
+        // The side quests' vars and flags are old Emerald ones that no HnS
+        // build writes, but that are not provably zero in every save: a stray
+        // value would be a quest half done.
+        SideQuests_ClearVarsAndFlags();
+        gSaveBlock1Ptr->saveVersion = 16;
+    }
+    if (gSaveBlock1Ptr->saveVersion < 17)
+    {
+        // Side quest K took flags past the 16 above (0x4A8-0x4CE) and a var:
+        // old Emerald ones no HnS build writes, not provably zero. The whole
+        // window up to 0x4FF is cleared, so the next quest finds it clean too.
+        SideQuests_ClearAceTrainerState();
+        gSaveBlock1Ptr->saveVersion = 17;
     }
 
     // Add version migration steps here:
